@@ -88,7 +88,7 @@ window.WG = window.WG || {};
   }
 
   WG.parseBlock = function (text) {
-    var txt = String(text || '').replace(/\u200b/g, '').replace(/^\s*```\w*\s*/, '').replace(/```\s*$/, ''), j = null;
+    var txt = (WG.s2t ? WG.s2t(text || '') : String(text || '')).replace(/\u200b/g, '').replace(/^\s*```\w*\s*/, '').replace(/```\s*$/, ''), j = null;
     var tries = [
       function () { return JSON.parse(txt); },
       function () { return mergeDup(JSON.parse(WG.repairJson(txt))); },

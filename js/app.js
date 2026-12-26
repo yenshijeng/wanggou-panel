@@ -3,7 +3,7 @@
   var E = WG.engine, ST = WG.store, PK = WG.pack;
   var DEMO = window.parent === window || /[?&]demo=1/.test(location.search);
   var MODE = 'all';
-  var TAIL = '\n（以上是面板狀態，以此為準；時空列的天數、時段、地點從這裡接續。這回合只要有買賣、收支、得失物品、時間經過、換地點、風聲變化、人物進出，就要在正文之後、按鈕之前寫進 wg 區塊；加減都由面板算，正文不要自己報餘額。）';
+  var TAIL = '\n（以上是面板狀態，以此為準；時空列的天數、時段、地點從這裡接續。這回合只要有買賣、收支、得失物品、時間經過、換地點、風聲變化、人物進出、任務進展或完成，就要在正文之後、按鈕之前寫進 wg 區塊；達成設定所列的大事要照規定回報。加減都由面板算，正文不要自己報餘額。）';
   var S = null, conv = '', userCnt = 0, busy = false, hist = [], itemTab = '', turn = 0, recent = {}, curRun = ''; var curRv = 0;
   var $ = function (id) { return document.getElementById(id); };
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -25,7 +25,8 @@
 
   /* 頂欄與開局表單的「AI 模型」按鈕（共用模組 js/lt-model-ui.js，宿主端 loader/lt-model.js，正本在 xiuxian-panel） */
   if (window.LTModelUI) LTModelUI.init({ post: post, mount: document.querySelector('.t-tools'), before: document.querySelector('.t-tools [data-a="menu"]'), toast: function (t) { toast(t); }, busy: function () { return busy; }, recommend: [
-    { family: 'Claude Sonnet 4.5', line: '凌波', note: '大模型首選：人物與記帳最穩，無限卡可用' },
+    { family: 'Gemini Helium', line: '極光', note: '推薦：實測記帳與守規則最穩，無限卡可用' },
+    { family: 'Claude Sonnet 4.5', line: '凌波', note: '文筆細膩；硬幣偶爾記錯，要留意錢包，無限卡可用' },
     { family: 'Gemini 3.8 Flash', line: '曙光', note: '點數較低的大模型' },
     { family: 'DeepSeek V4 Pro', line: '凌波', note: '平價推薦，無限卡可用' },
     { family: 'DeepSeek V4 Flash', line: '凌波', note: '最省點數，長時間遊玩首選，無限卡可用' },
@@ -215,8 +216,8 @@
     if (!S || S.phase !== 'play' || S.dead) return;
     var last = null;
     for (var i = hist.length - 1; i >= 0; i--) if (hist[i].r === 'a') { last = hist[i]; break; }
-    var st = last && (last.b || []).filter(function (b) { return b.k === 'st'; })[0];
-    if (!st || !E.header(S, st.t)) return;
+    var st = last && (last.b || []).filter(function (b) { return b.k === 'st'; }).pop();   /* 一則回覆跨了兩幕：以最後一條為準 */
+    if (!st || !E.header(S, WG.s2t(st.t))) return;
     save(); render(); post({ t: 'brief', data: E.brief(S), conv: conv }); arm();
   }
 
@@ -259,7 +260,7 @@
   var CJK = '[㐀-鿿　-〿＀-￯]';
   var FW = { ',': '，', '?': '？', '!': '！', ':': '：', ';': '；' };
   function fw(s) {
-    return String(s).replace(new RegExp('(' + CJK + ')\\s*([,?!:;])|([,?!:;])\\s*(?=' + CJK + ')', 'g'), function (m, a, p1, p2) { return a ? a + FW[p1] : FW[p2]; });
+    return WG.s2t(s).replace(new RegExp('(' + CJK + ')\\s*([,?!:;])|([,?!:;])\\s*(?=' + CJK + ')', 'g'), function (m, a, p1, p2) { return a ? a + FW[p1] : FW[p2]; });
   }
   function renderBlocks(bl) {
     var h = '', btns = '';
@@ -335,6 +336,8 @@
     $('pendBox').hidden = !S.pending.length;
     $('pending').innerHTML = S.pending.map(function (q, i) {
       var e = q.e;
+      if (q.kind === 'use') return '<li>AI 寫了用掉<b>「' + esc(e.name) + '」' + (e.n > 1 ? '×' + e.n : '') + '</b>，這通常用完還在，先幫你留著。<div class="pb"><button data-pend="' + i + '" data-ok="0">還在</button><button data-pend="' + i + '" data-ok="1">已經沒了</button></div></li>';
+      if (q.kind === 'sell') return '<li>AI 寫了賣掉<b>「' + esc(e.name) + '」' + (e.n > 1 ? '×' + e.n : '') + '</b>，' + E.fmt(e.price) + ' pt，但物品箱沒有這件的紀錄。<br><small>劇情裡你真的有拿到、也同意賣掉，就按補入帳。</small><div class="pb"><button data-pend="' + i + '" data-ok="1">補入帳</button><button data-pend="' + i + '" data-ok="0">不算</button></div></li>';
       return '<li><b>' + esc(e.name) + '</b> <small>' + (q.kind === 'skill' ? esc(pk.skillName) : esc(e.cat || '')) + '</small><br><small>' + esc(e.desc || '') + '</small>' +
         '<div class="pb"><button data-pend="' + i + '" data-ok="1">收下</button><button data-pend="' + i + '" data-ok="0">不收</button></div></li>';
     }).join('');
@@ -395,7 +398,7 @@
     var stats = PK.allNpcStats(S.pack).map(function (d) { return '<span class="ns' + '' + '">' + esc(d.name) + ' ' + ((v.st && v.st[d.key]) | 0) + '</span>'; }).join('');
     var src = WG.img.npc(n, v);
     return '<details class="npc" style="border-left-color:' + c + '"><summary>' + face(n) +
-      '<span class="nm"><b>' + esc(n) + (v.nw && v.nw === (S.turns | 0) ? ' <em class="nw">新</em>' : '') + '</b><small>' + esc([v.who, v.age ? v.age + '歲' : ''].filter(Boolean).join('・')) + '</small></span>' +
+      '<span class="nm"><b>' + esc(n) + (v.nw && v.nw === (S.turns | 0) ? ' <em class="nw">新</em>' : '') + '</b><small>' + esc([v.who, /\d$/.test(v.age) ? v.age + '歲' : ''].filter(Boolean).join('・')) + '</small></span>' +
       '<span class="fv" style="color:' + c + '">' + esc(v.rel || '陌生') + ' ' + fv + '</span></summary>' +
       '<div class="bd">' + (src ? '<img class="npc-pic" src="' + esc(src) + '" data-zoom="' + esc(src) + '" alt="">' : '') +
       '<div class="nss">' + stats + '</div>' + (v.aka && v.aka.length ? '<small>曾用名：' + esc(v.aka.join('、')) + '</small><br>' : '') +

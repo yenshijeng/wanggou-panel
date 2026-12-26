@@ -25,13 +25,16 @@ WG.engine = (function () {
      最多 90 天，差太多當作 AI 寫錯。keepPlace：這回合有 go 事件，地點以事件為準 */
   function syncSt(s, line, keepPlace) {
     var a = String(line || '').replace(/\u200b/g, '').split(/[｜|]/).map(function (x) { return x.trim(); }), ch = false;
-    var pn = PERIOD.map(function (p) { return p[0]; }), m = /第\s*(\d{1,5})\s*[天日]/.exec(a[0] || ''), pi = -1, i;
+    var pn = PERIOD.map(function (p) { return p[0]; }), m = /第\s*(\d{1,5})\s*[天日][^第]*$/.exec(a[0] || ''), pi = -1, i;
     for (i = 1; i < a.length && pi < 0; i++) if (pn.indexOf(a[i]) >= 0) pi = i;
+    /* 「午後～傍晚」這種跨時段的寫法：取最後一個 */
+    for (i = 1; i < a.length && pi < 0; i++) { var ps = a[i].split(/\s*[～~至到→－—-]+\s*/); if (ps.length > 1 && ps.every(function (x) { return pn.indexOf(x) >= 0; })) { pi = i; a[i] = ps[ps.length - 1]; } }
     var df = m ? +m[1] - dayNo(s) : 0;
     if (df > 0 && df <= 90) { advance(s, df * 1440); s.time.hh = pi > 0 ? 0 : s.time.hh; ch = true; }
     if (pi > 0 && df >= 0 && df <= 90 && a[pi] !== period(s.time.hh)) {
       var h = PERIOD[pn.indexOf(a[pi])][1];
-      if (h > s.time.hh || (df > 0)) { s.time.hh = h; s.time.mm = 0; ch = true; }
+      /* 事件的「經過時間」走過頭（下午＋3 小時已到夜晚，時空列寫傍晚）：照時空列；時空列還停在這回合開始的時段（寫的是場景開頭）就不拉回 */
+      if (h > s.time.hh || df > 0 || (s.turnT != null && a[pi] !== period(Math.floor(s.turnT % 1440 / 60)) && Math.floor(s.turnT / 1440) === Math.floor(absMin(s.time) / 1440) && h * 60 >= s.turnT % 1440)) { s.time.hh = h; s.time.mm = 0; ch = true; }
     }
     var base = pi > 0 ? pi + 1 : 1, pl = (a[base] || '').slice(0, 30), w = (a[base + 1] || '').slice(0, 12);
     if (pl && !keepPlace && pl !== s.place) { s.place = pl; ch = true; }
@@ -42,13 +45,14 @@ WG.engine = (function () {
   function turn(s, events) {
     var early = s.preT && s.preN === (s.turns | 0), go = (events || []).some(function (e) { return e && e.type === 'go' && e.place; });
     if (early) s.time = s.preT; delete s.preT;
-    var r = apply(s, events); s.turns = (s.turns | 0) + 1; s.goN = go && !early ? s.turns : 0;   /* 這回合的時空列還沒來：來的時候地點以 go 為準 */
+    s.turnT = absMin(s.time); var r = apply(s, events); s.turns = (s.turns | 0) + 1; s.goN = go && !early ? s.turns : 0;   /* 這回合的時空列還沒來：來的時候地點以 go 為準 */
+    s.tDone = early ? 0 : 1;   /* 事件先到：接下來的時空列屬於同一回合 */
     if (early && s.lastSt) syncSt(s, s.lastSt, go);
     return r;
   }
   function header(s, line) {
     if (!line || line === s.lastSt) return false;
-    s.lastSt = line; s.preT = JSON.parse(JSON.stringify(s.time)); s.preN = s.turns | 0;
+    s.lastSt = line; if (s.tDone) { s.tDone = 0; delete s.preT; } else { s.preT = JSON.parse(JSON.stringify(s.time)); s.preN = s.turns | 0; }
     syncSt(s, line, s.goN && s.goN === (s.turns | 0)); s.goN = 0;
     return true;
   }
@@ -253,6 +257,7 @@ WG.engine = (function () {
   }
   function applyNpc(s, e, quiet) {
     var p = npc(s, e.name, quiet); if (!p) return null;
+    ['who', 'where', 'desc', 'age'].forEach(function (k) { if (/^([？?\s]+|未知|不明|不詳)$/.test(e[k])) e[k] = ''; });
     ['who', 'where', 'desc'].forEach(function (k) { if (e[k]) p[k] = str(e[k], 60); });
     if (e.next || e.plan) {
       p.next = str(e.next || e.plan, 80);
@@ -273,6 +278,7 @@ WG.engine = (function () {
 
   /* ---------- 事件套用 ---------- */
   function apply(s, events) {
+    var place0 = s.place, day0 = s.pack.wg ? dayNo(s) : 0;
     var notes = [], skipped = 0;
     if (s.phase !== 'play') return { msg: '', skipped: 0 };
     /* 同一回合 buy 之後 AI 又用 item 寫一次「入手」：buy 已經入帳（或沒成交），這筆不重複加，只補說明 */
@@ -330,12 +336,21 @@ WG.engine = (function () {
           break;
         case 'item':
           if (s.pack.wg && coinByName(e.name)) { var ic = {}; ic[str(e.name)] = parseInt(e.n, 10) || 1; coinEarn(s, { coins: ic, why: e.from }, notes); break; }
+          /* 同一回合用掉一部分，又把「剩下的」寫成入手：數量剛好等於剩餘就略過 */
+          var lf = s.pack.wg && findItem(s, e.name);
+          if (lf && lf.n === (parseInt(e.n, 10) || 1) && events.some(function (u) { return u && u.type === 'use' && u._u === lf.name; })) break;
           var nm = addItem(s, e); if (nm) notes.push('得到' + nm);
           break;
         case 'use':
           var it = findItem(s, e.name);
           if (!it) { log(s, '（帳上沒有' + e.name + '，略過）'); break; }
-          var u = Math.max(1, parseInt(e.n, 10) || 1); it.n -= u;
+          var u = Math.max(1, parseInt(e.n, 10) || 1);
+          /* 發電機、手電筒這種用完還在的東西：AI 常寫成用掉。沒寫賣掉、送人、損壞的理由，就先不扣，讓玩家確認 */
+          if (s.pack.wg && window.WG && WG.img && WG.img.durable && WG.img.durable(it) && !/賣|送|贈|換|交|給|壞|毀|碎|丟|失|沒收|偷|搶|借/.test(e.why || '') && !events.some(function (x) { return x && x.type === 'earn' && /賣|擺攤|成交|批發|售/.test(x.why || ''); })) {
+            if (!s.pending.some(function (p) { return p.kind === 'use' && p.e.name === it.name; })) s.pending.push({ kind: 'use', e: { name: it.name, n: Math.min(u, it.n) } });
+            break;
+          }
+          it.n -= u; e._u = it.name;
           if (it.n <= 0) s.items.splice(s.items.indexOf(it), 1);
           notes.push('用掉' + it.name); log(s, '用掉' + it.name + (u > 1 ? '×' + u : '') + '。');
           break;
@@ -404,6 +419,10 @@ WG.engine = (function () {
     });
     /* 沒有 scene 事件時，用人物事件推算在場：here 明寫為準；位置寫到別處就離場 */
     if (!(events || []).some(function (e) { return e && e.type === 'scene'; })) {
+      /* 換了地點或過了一天、AI 又沒更新在場名單：這回合沒提到的人視為離開；同行的人留著 */
+      if (s.pack.wg && (!nearPlace(s, place0) || dayNo(s) !== day0)) s.scene = s.scene.filter(function (n) {
+        return /同伴|家人|戀人/.test((s.npcs[n] || {}).rel) || events.some(function (e) { return e && e.name && /^(npc|rel|nstat)$/.test(e.type) && realName(s, e.name) === n; });
+      });
       (events || []).forEach(function (e) {
         if (!e || e.type !== 'npc' || !e.name) return;
         var nm = str(e.name, 12), i = s.scene.indexOf(nm), p = s.npcs[nm];
@@ -414,16 +433,28 @@ WG.engine = (function () {
         delete e._new;
       });
     }
+    if (s.pack.wg) rumorGuess(s, events || []);
     var msg = notes.slice(0, 4).join('、');
-    if (s.pending.length) msg += (msg ? '；' : '') + '有 ' + s.pending.length + ' 樣東西待收下';
+    if (s.pending.length) msg += (msg ? '；' : '') + '有 ' + s.pending.length + ' 樣待確認';
     if (s.dead) msg = '角色死亡';
     lockRel(s);
     return { msg: msg, skipped: skipped };
   }
 
+  function fixAdd(s, t) { s.fix = (s.fix ? s.fix + '；' : '') + t; }
   function resolvePending(s, idx, accept) {
     var p = s.pending[idx]; if (!p) return;
     s.pending.splice(idx, 1);
+    if (p.kind === 'use') {   /* accept＝真的沒了 */
+      if (accept) { var iu = findItem(s, p.e.name); if (iu) { iu.n -= p.e.n; if (iu.n <= 0) s.items.splice(s.items.indexOf(iu), 1); } log(s, p.e.name + (p.e.n > 1 ? '×' + p.e.n : '') + '已經不在身上。'); }
+      return;
+    }
+    if (p.kind === 'sell') {
+      s.lastFail = (s.lastFail || '').split('；').filter(function (x) { return x.indexOf('「' + p.e.name + '」賣給系統') < 0; }).join('；');
+      if (accept) { s.res.pt += p.e.price; log(s, '儲值 ' + p.e.name + (p.e.n > 1 ? '×' + p.e.n : '') + '，+' + fmt(p.e.price) + ' pt（玩家確認補入帳）。'); fixAdd(s, '「' + p.e.name + '」已經賣給系統，' + fmt(p.e.price) + ' pt 已入帳，東西不在玩家身上了'); }
+      else { log(s, p.e.name + '的儲值不算數。'); fixAdd(s, '「' + p.e.name + '」沒有賣掉，點數沒有增加'); }
+      return;
+    }
     if (!accept) { log(s, '沒有收下' + (p.e.name || '') + '。'); return; }
     if (p.kind === 'item') addItem(s, p.e); else addSkill(s, p.e);
   }
@@ -470,6 +501,12 @@ WG.engine = (function () {
     if (!name) return;
     if (/(硬|銅|銀|金)幣$/.test(name)) return fail(s, notes, '系統拒收硬幣（' + name + '），未成交');
     var it = findItem(s, name);
+    /* 完全沒登記過的東西：AI 常在同一回合撿了又賣、漏寫入手。不直接入帳，放進待確認讓玩家決定 */
+    if (!it && price) {
+      if (!s.pending.some(function (p) { return p.kind === 'sell' && p.e.name === name; })) s.pending.push({ kind: 'sell', e: { name: name, n: n, price: price } });
+      notes.push('⚠ ' + name + '沒有登記過，請在右上確認要不要補入帳');
+      s.lastFail = (s.lastFail ? s.lastFail + '；' : '') + '「' + name + '」賣給系統還沒入帳，因為面板沒有這件東西的入手紀錄'; return false;
+    }
     if (!it || it.n < n) return fail(s, notes, '物品箱沒有足夠的' + name + '（帳上 ' + (it ? it.n : 0) + '），儲值未成交');
     if (!price) return fail(s, notes, '儲值' + it.name + '沒有寫收購價，未成交');
     it.n -= n; if (it.n <= 0) s.items.splice(s.items.indexOf(it), 1);
@@ -525,6 +562,14 @@ WG.engine = (function () {
   }
   function trashEmpty(s) { s.trash = []; }
   /* 隱藏的王都傳聞：AI 只回報「某一項達成了」，面板計數；玩家看不到、也不附給 AI */
+  /* AI 忘了送 rumor 時的後備：從這回合的風聲上升、收入、任務完成的原因推斷 */
+  var RUMOR_RX = [[1, /(討伐|剿滅|擊敗|打倒|抓到|活捉).*(盜賊|野盜|盜匪|沙加|懸賞犯)/], [2, /(水渠|橋|道路|堤|工程).*(完工|竣工|完成|落成)/], [3, /救(下|出|了|回).*(村|眾人|大量|數十|上百|多人)/], [4, /(討伐|擊退|消滅|打倒|驅逐).*(狼|魔物|蜘蛛|龍|克拉肯|史萊姆|首領)/], [5, /(普及|風靡|家家戶戶|全城.*(使用|流行))/], [7, /扳倒/], [8, /大魔法/]];
+  function rumorGuess(s, events) {
+    if (events.some(function (e) { return e && e.type === 'rumor'; })) return;
+    var t = events.map(function (e) { return !e ? '' : e.type === 'stat' && e.key === 'fame' && parseInt(e.n, 10) > 0 || e.type === 'earn' ? str(e.why, 60) : e.type === 'quest' && (e.done === true || e.done === 'true') ? str(e.name, 30) + '完成' : ''; });
+    if (!events.some(function (e) { return e && (e.type === 'stat' && parseInt(e.n, 10) > 0 || e.type === 'quest' && (e.done === true || e.done === 'true')); })) return;
+    RUMOR_RX.forEach(function (x) { if (t.some(function (w) { return x[1].test(w); })) rumorMark(s, { id: x[0] }); });
+  }
   function rumorMark(s, e) {
     var id = Math.round(num(e.id, 0)); if (id < 1 || id > 8) return;
     s.rumor = (s.rumor | 0) | (1 << (id - 1));
@@ -548,7 +593,7 @@ WG.engine = (function () {
   function npcLine(s, n) {
     var v = s.npcs[n]; if (!v) return n;
     var st = P().allNpcStats(s.pack).map(function (d) { return d.name + (v.st[d.key] | 0); }).join('、');
-    return n + (v.aka && v.aka.length ? '（曾用名' + v.aka.join('、') + '）' : '') + '：' + [v.who, v.age ? v.age + '歲' : '', v.rel, st, v.desc].filter(Boolean).join('，');
+    return n + (v.aka && v.aka.length ? '（曾用名' + v.aka.join('、') + '）' : '') + '：' + [v.who, /\d$/.test(v.age) ? v.age + '歲' : '', v.rel, st, v.desc].filter(Boolean).join('，');
   }
   function compact(s) {
     if (s.pack.wg) return compactWG(s);

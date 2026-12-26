@@ -39,6 +39,7 @@ window.WG = window.WG || {};
   function itemCode(it) {
     var full = String((it && it.name) || '').replace(/\s/g, ''), nm = full.replace(/[（(【\[].*?[）)】\]]/g, '') || full, best = '', bl = 0, bp = -1;
     KW.forEach(function (k) { var p = nm.lastIndexOf(k[0]); if (p < 0) return; var l = k[0].length, e = p + l; if (l === 1 && e !== nm.length) return; if (l > 1 && e === nm.length) l += 10;   /* 結尾就是這個詞：那才是東西本身（羊皮紙地圖＝地圖） */ if (l > bl || (l === bl && e > bp)) { best = k[1]; bl = l; bp = e; } });
+    if (/^(sword|dagger|greatsword)$/.test(best) && /鏽/.test(nm)) best = 'rustsword';
     return best || CAT[it && it.cat] || 'cat_misc';
   }
   function hit(map, n) { if (map[n]) return map[n]; var b = '', l = 0; Object.keys(map).forEach(function (k) { if (k.length > l && n.indexOf(k) >= 0) { b = map[k]; l = k.length; } }); return b; }
@@ -62,6 +63,7 @@ window.WG = window.WG || {};
     if (folk) return two(/虎|魁梧|高大|壯/.test(all) ? 'tiger' : /犬|狗|狼/.test(all) ? 'dog' : 'cat');
     if (/矮人/.test(all)) return two('dwarf');
     if (/精靈/.test(t)) return two('elf');
+    if (/家屬|家眷|妻子|女兒|兒子|小姐$/.test(v.who || '')) t = name;   /* 騎士家屬不是騎士 */
     if (/盜|匪|混混|無賴|流氓|打手/.test(t)) return 'bandit';
     if (/櫃檯|櫃台|接待|公會職員|受理/.test(t) && sex !== '男') return 'clerk';
     if (/騎士/.test(t)) return two('knight');
@@ -80,7 +82,9 @@ window.WG = window.WG || {};
     if (p && p.pic && AV.indexOf(p.pic) >= 0) return p.pic;
     var a = (p && +p.age) || 38, b = PLAYER[0]; PLAYER.forEach(function (x) { if (Math.abs(x[1] - a) < Math.abs(b[1] - a)) b = x; }); return b[0];
   }
+  var DUR = 'generator lantern flashlight stove tent phone camera printer radio binoculars watch calculator bicycle cart motorcycle truck excavator boat container hammer saw axe machete shovel screwdriver drill chainsaw weldor pump pot kettle knife mirror chair bed heater fridge fan solar sword rustsword greatsword dagger spear bow crossbow shield armor staff grimoire wand helmet lifevest sleepingbag bag hoe net trap instrument cert'.split(' ');
   WG.img = {
+    durable: function (it) { return DUR.indexOf(itemCode(it)) >= 0; },
     PLAYER: PLAYER.map(function (x) { return x[0]; }), AV: AV, IT: ORDER,
     av: function (c) { return url('av', c); }, npc: function (n, v) { return url('av', npcCode(n, v)); }, player: function (p) { return url('av', playerCode(p)); }, item: function (it) { return sprite(itemCode(it)); },
     npcCode: npcCode, playerCode: playerCode, itemCode: itemCode,

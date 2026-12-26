@@ -2,7 +2,7 @@
 global.window = global; var fs = require('fs'), path = require('path'), A = require('assert'); require('../js/img.js'); var I = WG.img, n = 0;
 function t(m, f) { f(); n++; console.log('✓ ' + m); }
 t('物品名稱對到合理的圖', function () {
-  var M = { '礦泉水': 'water', '500ml 礦泉水（12入）': 'water', '海鮮杯麵': 'cupnoodle', '生鏽的劍': 'rustsword', '戒指': 'ring', '帶鞘小刀': 'dagger', '黑狼毛皮': 'wolfpelt', '兔肉': 'meat', '狼皮手套': 'gloves', '素色白盤': 'plate', '卡式爐': 'stove', '卡式瓦斯罐': 'gas', '商業公會證明': 'cert', '赤露草': 'redherb', '薔薇輝石原石': 'orange_gem', '煙燻三文魚': 'smoked', '晾衣夾': 'clothespin', '銀飾項鍊': 'necklace', '開山刀': 'machete', '不鏽鋼湯鍋': 'pot', '鋁罐': 'aluminum', 'LED露營燈': 'lantern', '羽絨被': 'futon', '黑胡椒': 'spice', '蜘蛛卵': 'egg_big', '急救箱': 'medkit', '止痛藥': 'pills', '木炭': 'charcoal', '爆裂魔法書': 'grimoire', '運動鞋': 'sneakers', '羊皮紙地圖': 'map' };
+  var M = { '礦泉水': 'water', '500ml 礦泉水（12入）': 'water', '海鮮杯麵': 'cupnoodle', '生鏽的劍': 'rustsword', '生鏽的騎士長劍': 'rustsword', '戒指': 'ring', '帶鞘小刀': 'dagger', '黑狼毛皮': 'wolfpelt', '兔肉': 'meat', '狼皮手套': 'gloves', '素色白盤': 'plate', '卡式爐': 'stove', '卡式瓦斯罐': 'gas', '商業公會證明': 'cert', '赤露草': 'redherb', '薔薇輝石原石': 'orange_gem', '煙燻三文魚': 'smoked', '晾衣夾': 'clothespin', '銀飾項鍊': 'necklace', '開山刀': 'machete', '不鏽鋼湯鍋': 'pot', '鋁罐': 'aluminum', 'LED露營燈': 'lantern', '羽絨被': 'futon', '黑胡椒': 'spice', '蜘蛛卵': 'egg_big', '急救箱': 'medkit', '止痛藥': 'pills', '木炭': 'charcoal', '爆裂魔法書': 'grimoire', '運動鞋': 'sneakers', '羊皮紙地圖': 'map' };
   Object.keys(M).forEach(function (k) { A.strictEqual(I.itemCode({ name: k }), M[k], k + '→' + I.itemCode({ name: k })); });
   A.strictEqual(I.itemCode({ name: '不明之物', cat: '貴重物' }), 'cat_val');
 });

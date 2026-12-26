@@ -1,6 +1,6 @@
 /* node test/wg.test.js — 中年男的異世界網購生活：買賣、硬幣、垃圾桶、隱藏傳聞 */
 global.window = global;
-require('../js/json.js'); require('../js/pack.js'); require('../js/wgpack.js'); require('../js/engine.js');
+require('../js/s2t.js'); require('../js/json.js'); require('../js/pack.js'); require('../js/wgpack.js'); require('../js/engine.js'); require('../js/img.js');
 var E = WG.engine, assert = require('assert'), n = 0;
 function t(name, f) { f(); n++; console.log('✓', name); }
 function fresh() { return E.createWG({ name: '佐藤', age: 40, who: '鄉下插畫家', look: '' }, 'c1', 'adult'); }
@@ -132,5 +132,48 @@ t('買了又寫一次入手（DS V4 Flash 實際輸出）：不重複加；沒�
   assert.strictEqual(s.items[0].n, 17); assert.strictEqual(s.items[0].desc, '白瓷盤');
   ev(s, [{ type: 'buy', name: '發電機', price: 99999 }, { type: 'item', name: '發電機' }]); assert.strictEqual(s.items.length, 1);
 });
+t('賣了沒登記的東西（Sonnet 4.5 實際輸出）：先問玩家，補入帳或不算', function () {
+  var s = fresh(); ev(s, [{ type: 'sell', name: '生鏽的劍', price: 100000 }]); assert.strictEqual(s.res.pt, 0); assert.strictEqual(s.pending.length, 1); assert.ok(E.compact(s)['上回合未成交']);
+  E.resolvePending(s, 0, true); assert.strictEqual(s.res.pt, 100000); assert.ok(!E.compact(s)['上回合未成交']); assert.ok(/已入帳/.test(E.compact(s)['上回合更正']));
+  s = fresh(); ev(s, [{ type: 'sell', name: '生鏽的劍', price: 100000 }]); E.resolvePending(s, 0, false); assert.strictEqual(s.res.pt, 0); assert.strictEqual(s.pending.length, 0);
+});
+t('混進來的簡體字轉繁體；兩邊都有的字不動', function () {
+  assert.strictEqual(WG.s2t('遠處传来声音，年轻商人的头发、皇后面前、公里、豆干'), '遠處傳來聲音，年輕商人的頭髮、皇后面前、公里、豆干');
+  assert.strictEqual(WG.parseBlock('{"events":[{"type":"item","name":"药草"}]}').events[0].name, '藥草');
+});
+t('換地點或隔天：沒提到的人離場，同伴留著；同一地點不動', function () {
+  var s = fresh(); s.place = '達利亞・市集'; ev(s, [{ type: 'npc', name: '灰袍男子' }, { type: 'npc', name: '瑟琳妲' }, { type: 'npc', name: '托爾芙', rel: '同伴' }, { type: 'scene', names: ['灰袍男子', '瑟琳妲', '托爾芙'] }]);
+  ev(s, [{ type: 'time', add: '10分鐘' }]); assert.strictEqual(s.scene.length, 3);
+  ev(s, [{ type: 'time', add: '1天' }, { type: 'rel', name: '瑟琳妲', rel: '相識' }]); assert.deepStrictEqual(s.scene, ['瑟琳妲', '托爾芙']);
+  ev(s, [{ type: 'go', place: '針葉林' }]); assert.deepStrictEqual(s.scene, ['托爾芙']);
+});
+t('時空列寫傍晚、經過時間走到夜晚：照時空列；早於回合開始的不倒退', function () {
+  var s = fresh(); s.time.hh = 14; s.time.mm = 30; E.turn(s, [{ type: 'time', add: '5小時' }]); E.header(s, '異世界第1天｜傍晚｜市集｜晴'); assert.strictEqual(E.period(s.time.hh), '傍晚');
+  E.turn(s, [{ type: 'time', add: '1小時' }]); E.header(s, '異世界第1天｜上午｜市集｜晴'); assert.notStrictEqual(E.period(s.time.hh), '上午');
+});
+t('連續好幾回合「事件先到、時空列後到」：每一回合的移動都以事件為準', function () {
+  var s = fresh(); [['商業公會', '市集', '上午'], ['市集', '道具店', '午後'], ['道具店', '旅館', '夜晚']].forEach(function (x) { E.turn(s, [{ type: 'time', add: '1小時' }, { type: 'go', place: x[1] }]); E.header(s, '異世界第1天｜' + x[2] + '｜' + x[0] + '｜晴'); assert.strictEqual(s.place, x[1]); });
+  assert.strictEqual(E.period(s.time.hh), '夜晚');
+});
+t('身分寫「？」、年齡寫「未知」當作沒寫', function () { var s = fresh(); ev(s, [{ type: 'npc', name: '灰袍男子', who: '？', age: '未知' }]); assert.ok(!s.npcs['灰袍男子'].who && !s.npcs['灰袍男子'].age); });
+t('時空列寫「午後～傍晚」：時段取傍晚，不會被當成地點', function () { var s = fresh(); E.header(s, '異世界第1天｜午後～傍晚｜達利亞城・市集｜晴'); assert.strictEqual(s.place, '達利亞城・市集'); assert.strictEqual(E.period(s.time.hh), '傍晚'); });
+t('賣掉一部分又把剩下的寫成入手（Sonnet 4.5 實際輸出）：不重複加；另外撿到的照加', function () {
+  var s = fresh(); ev(s, [{ type: 'item', name: '素色白盤', n: 20 }]); ev(s, [{ type: 'use', name: '素色白盤', n: 14 }, { type: 'item', name: '素色白盤', n: 6 }]); assert.strictEqual(s.items[0].n, 6);
+  ev(s, [{ type: 'use', name: '素色白盤', n: 1 }, { type: 'item', name: '素色白盤', n: 3 }]); assert.strictEqual(s.items[0].n, 8);
+});
+t('發電機被寫成用掉（Gemini Helium 實際輸出）：先不扣、請玩家確認；賣掉、送人照扣；消耗品照扣', function () {
+  var s = fresh(); ev(s, [{ type: 'item', name: '小型汽油發電機' }, { type: 'item', name: '連發煙火組', n: 2 }, { type: 'item', name: '鋁鍋', n: 2 }]);
+  ev(s, [{ type: 'use', name: '小型汽油發電機' }, { type: 'use', name: '連發煙火組', n: 2 }]); assert.deepStrictEqual(s.items.map(function (i) { return i.name; }), ['小型汽油發電機', '鋁鍋']); assert.strictEqual(s.pending.length, 1);
+  E.resolvePending(s, 0, false); assert.strictEqual(s.items.length, 2); assert.strictEqual(s.pending.length, 0);
+  ev(s, [{ type: 'use', name: '鋁鍋', why: '跟老爺子交換' }]); assert.strictEqual(s.items[1].n, 1);
+  ev(s, [{ type: 'use', name: '鋁鍋' }, { type: 'earn', coins: { 銀幣: 1 }, why: '賣鋁鍋' }]); assert.strictEqual(s.items.length, 1);
+  ev(s, [{ type: 'use', name: '小型汽油發電機' }]); E.resolvePending(s, 0, true); assert.strictEqual(s.items.length, 0);
+});
+t('AI 漏送大事時從原因推斷（Gemini Helium 實際輸出）；平常的收入不算', function () {
+  var s = fresh(); ev(s, [{ type: 'earn', coins: { 小四方銀幣: 50 }, why: '討伐黑狼委託' }, { type: 'stat', key: 'fame', n: 1, why: '成功完成討伐任務' }]); assert.strictEqual(s.rumor, 8);
+  ev(s, [{ type: 'stat', key: 'fame', n: 1, why: '新產品透過商會普及全城' }]); assert.strictEqual(s.rumor, 24);
+  s = fresh(); ev(s, [{ type: 'earn', coins: { 銅幣: 8 }, why: '賣黑狼毛皮' }, { type: 'stat', key: 'fame', n: 1, why: '公開使用卡式爐' }]); assert.strictEqual(s.rumor | 0, 0);
+});
+t('時空列寫「第4天～第35天」：取最後一天', function () { var s = fresh(); E.header(s, '異世界第4天～第35天｜上午～夜晚｜馬洛商會｜晴'); assert.strictEqual(E.timeLabel(s), '異世界第35天｜夜晚'); });
 t('物品箱清單附給 AI', function () { var s = fresh(); ev(s, [{ type: 'item', name: '黑狼毛皮', n: 2 }]); var v = E.compact(s)['物品箱']; assert.strictEqual(v.replace(/\u200b/g, ''), '黑狼毛皮×2'); assert.ok(v.indexOf('黑狼') < 0); });
 console.log('\n全部通過：' + n + ' 項');
