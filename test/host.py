@@ -6,7 +6,7 @@ class Q(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
 srv = http.server.ThreadingHTTPServer(('127.0.0.1', 8766), functools.partial(Q, directory=repo))
 threading.Thread(target=srv.serve_forever, daemon=True).start()
-code = open(repo + '/loader/loader.js', encoding='utf-8').read().replace('https://yenshijeng.github.io/wanggou-panel/', 'http://127.0.0.1:8766/index.html')
+code = open(repo + '/loader/loader.js', encoding='utf-8').read().replace('https://yenshijeng.github.io/wanggou-panel/', 'http://127.0.0.1:8766/')
 assert '127.0.0.1' in code
 errs = []; n = 0
 def ok(c, m):
@@ -15,7 +15,7 @@ def ok(c, m):
 def frame(pg, sel='#cfName'):
     for _ in range(60):
         pg.wait_for_timeout(200)
-        f = next((f for f in pg.frames if 'index.html' in f.url), None)
+        f = next((f for f in pg.frames if f.url.startswith('http://127.0.0.1:8766/?')), None)
         if f:
             try: f.wait_for_selector(sel, timeout=400); return f
             except Exception: pass
@@ -34,8 +34,12 @@ with sync_playwright() as p:
     b = p.chromium.launch(channel='chrome')
     pg, f = start(b, 'conv-A'); shot(pg, 'form')
     f.click('#cfGo'); ok(f.is_visible('#cfName'), '沒填姓名不能開始')
-    f.fill('#cfName', '甲'); f.fill('#cfAge', '20'); f.click('#cfGo'); ok(f.is_visible('#cfName'), '年齡超出 35～49 不能開始')
-    f.fill('#cfAge', '42'); f.click('[data-job="自訂"]'); f.click('#cfGo'); ok(f.is_visible('#cfCustom'), '自訂前職要填說明')
+    ok(f.is_visible('#top .ltm-btn') and f.is_visible('#cfModel') and pg.evaluate('!!window.LTModel'), '頂欄與表單都有選擇模型，宿主端模組有載入')
+    f.click('#cfModel'); ok(f.is_visible('.ltm-box'), '按下打開選模型視窗'); f.click('.ltm-x')
+    f.fill('#cfName', '甲')
+    for bad in ('29', '56'): f.fill('#cfAge', bad); f.click('#cfGo'); assert f.is_visible('#cfName'), bad
+    ok(True, '年齡超出 30～55 不能開始')
+    f.fill('#cfAge', '55'); f.click('[data-job="自訂"]'); f.click('#cfGo'); ok(f.is_visible('#cfCustom'), '自訂前職要填說明')
     reg(f); pg.wait_for_timeout(2500)
     s = pg.evaluate('SENT'); ok(len(s) == 1 and s[0].startswith('【開局】') and '濱田健一' in s[0] and '業務員' in s[0] and '[[WG]]' in s[0], '開局訊息送出一次，附狀態')
     ok('生鏽的劍' in f.inner_text('#items'), '第一回合撿到的東西進物品箱')
@@ -70,5 +74,9 @@ with sync_playwright() as p:
     # 手機
     pg, f = start(b, 'conv-M', (390, 800)); shot(pg, 'm_form'); f.evaluate("document.querySelector('#mBody').scrollTop=9999"); ok(f.evaluate('document.documentElement.scrollWidth') <= 390, '手機表單沒有橫向溢出')
     reg(f); pg.wait_for_timeout(2500); shot(pg, 'm_mid'); f.click('[data-m="left"]'); shot(pg, 'm_left'); f.click('[data-m="right"]'); shot(pg, 'm_right'); ok(f.evaluate('document.documentElement.scrollWidth') <= 390, '手機三頁沒有橫向溢出')
+    # 展示模式
+    pg = b.new_page(viewport={'width': 1366, 'height': 820}); pg.on('pageerror', lambda e: errs.append(str(e))); pg.goto('http://127.0.0.1:8766/')
+    pg.click('#cfModel'); pg.wait_for_selector('.ltm-ln'); shot(pg, 'model'); pg.click('.ltm-ln[data-f="DeepSeek V4 Flash"]'); pg.wait_for_timeout(800)
+    ok('DeepSeek V4 Flash' in pg.inner_text('#top') and 'DeepSeek V4 Flash' in pg.inner_text('#cfModel'), '展示模式可以選模型')
     b.close()
 srv.shutdown(); print('錯誤：', errs or '無'); print('全部通過：%d 項' % n if not errs else '有錯誤')

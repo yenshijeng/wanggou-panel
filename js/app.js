@@ -24,10 +24,10 @@
   });
 
   /* 頂欄與開局表單的「AI 模型」按鈕（共用模組 js/lt-model-ui.js，宿主端 loader/lt-model.js，正本在 xiuxian-panel） */
-  if (window.LTModelUI && !DEMO) LTModelUI.init({ post: post, mount: document.querySelector('.t-tools'), before: document.querySelector('.t-tools [data-a="menu"]'), toast: function (t) { toast(t); }, busy: function () { return busy; }, recommend: [
-    { family: 'Claude Sonnet 4.5', line: '凌波', note: '大模型首選：世界設計、人物與記帳最穩，無限卡可用' },
+  if (window.LTModelUI) LTModelUI.init({ post: post, mount: document.querySelector('.t-tools'), before: document.querySelector('.t-tools [data-a="menu"]'), toast: function (t) { toast(t); }, busy: function () { return busy; }, recommend: [
+    { family: 'Claude Sonnet 4.5', line: '凌波', note: '大模型首選：人物與記帳最穩，無限卡可用' },
     { family: 'Gemini 3.8 Flash', line: '曙光', note: '點數較低的大模型' },
-    { family: 'DeepSeek V4 Pro', line: '凌波', note: '平價推薦：世界設計與開局穩定，無限卡可用' },
+    { family: 'DeepSeek V4 Pro', line: '凌波', note: '平價推薦，無限卡可用' },
     { family: 'DeepSeek V4 Flash', line: '凌波', note: '最省點數，長時間遊玩首選，無限卡可用' },
     { family: 'DeepSeek V4.1 Flash', line: '凌波', note: '省點數，正文偏短' }
   ] });
@@ -854,13 +854,13 @@
     modal('<div class="cc"><h3>📋 轉生登記</h3><p class="small">最後的記憶很普通：一個尋常的日子，一個在日本鄉下過日子的中年人。然後，什麼都沒有了。</p>' +
       (CL && !DEMO ? '<p class="small">在別的裝置玩過、想接著玩？<button class="btn sm" id="cfCloud" type="button">從雲端載入</button></p>' : '') +
       '<div class="row2"><div class="fld"><label>姓名</label><input id="cfName" maxlength="12" value="' + esc(cf.name) + '" placeholder="例：濱田健一"></div>' +
-      '<div class="fld"><label>年齡 <small>（35～49）</small></label><input id="cfAge" type="number" inputmode="numeric" min="35" max="49" value="' + esc(cf.age) + '"></div></div>' +
+      '<div class="fld"><label>年齡 <small>（30～55）</small></label><input id="cfAge" type="number" inputmode="numeric" min="30" max="55" value="' + esc(cf.age) + '"></div></div>' +
       '<div class="fld"><label>外貌 <small>（一句話，可空）</small></label><input id="cfLook" maxlength="60" value="' + esc(cf.look) + '" placeholder="例：微胖、戴眼鏡、下巴有鬍渣"></div>' +
       '<div class="fld"><label>轉生前的職業 <small>（決定你做什麼比較順手）</small></label><div class="jobs" id="cfJobs">' +
       WG.JOBS.map(function (j) { return '<button type="button" data-job="' + j.name + '"' + (cf.job === j.name ? ' class="on"' : '') + '><b>' + j.name + '</b><span>◎ ' + j.good + '</span><span class="bad">△ ' + j.bad + '</span></button>'; }).join('') +
       '<button type="button" data-job="自訂"' + (cf.job === '自訂' ? ' class="on"' : '') + '><b>自訂</b><span>自己寫，擅長與不擅長由 AI 依常識判斷</span></button></div>' +
       '<input id="cfCustom" maxlength="40" value="' + esc(cf.custom) + '" placeholder="例：便利商店店長，二十年夜班"' + (cf.job === '自訂' ? '' : ' hidden') + '></div>' +
-      (window.LTModelUI && !DEMO ? '<div class="fld"><label>AI 模型 <small>（之後也能在頂欄換）</small></label><button class="btn sm" id="cfModel" type="button"></button></div>' : '') +
+      (window.LTModelUI ? '<div class="fld"><label>AI 模型 <small>（之後也能在頂欄換）</small></label><button class="btn sm" id="cfModel" type="button"></button></div>' : '') +
       '<div class="nav"><button class="btn" data-a="min">回聊天</button><button class="btn pri" id="cfGo">確認，開始異世界生活</button></div></div>', true);
     $('cfJobs').onclick = function (e) {
       var b = e.target.closest('[data-job]'); if (!b) return; cf.job = b.dataset.job;
@@ -873,7 +873,7 @@
       keepForm();
       if (busy) return toast('AI 還在回覆，等它回完再開始');
       if (!cf.name) { $('cfName').focus(); return toast('請填姓名'); }
-      if (!(cf.age >= 35 && cf.age <= 49)) { $('cfAge').focus(); return toast('年齡要在 35～49 之間'); }
+      if (!(cf.age >= 30 && cf.age <= 55)) { $('cfAge').focus(); return toast('年齡要在 30～55 之間'); }
       if (cf.job === '自訂' && !cf.custom) { $('cfCustom').focus(); return toast('請描述你的前職'); }
       S = E.createWG({ name: cf.name, age: cf.age, look: cf.look, job: cf.job, custom: cf.custom, gender: '男', who: cf.job === '自訂' ? cf.custom : cf.job }, conv, MODE);
       S.uSeen = userCnt; S.runSig = curRun; RW.clear();
@@ -982,7 +982,18 @@
     [{ type: 'go', place: '達利亞・市集邊緣' }, { type: 'npc', name: '瑟琳妲', who: '市集攤位管理員', age: 28, sex: '女', where: '達利亞市集', desc: '守時、愛算帳', rel: '相識' }, { type: 'scene', names: ['瑟琳妲'] }, { type: 'earn', coins: { 銀幣: 1, 銅幣: 8 }, why: '擺攤' }, { type: 'pay', coins: { 銅幣: 3 }, why: '住宿' }, { type: 'stat', key: 'fame', n: 1, why: '賣怪夾子的大叔' }, { type: 'quest', name: '辦好商業公會註冊', stage: '湊 1 枚銀幣' }],
     [{ type: 'buy', name: '發電機', n: 1, price: 298000, cat: '工具' }]
   ];
+  /* 展示模式的模型清單：只為了看畫面，正式清單由平台提供 */
+  function demoModel(m) {
+    var ln = function (a) { return a.map(function (x) { return { line: x, cost: '點數依平台', st: 'green' }; }); };
+    var back = function (d) { setTimeout(function () { LTModelUI.handle(d); cfModelTxt(); }, 300); };
+    if (m.t === 'model:list') back({ t: 'model:list', groups: [
+      { g: 'DeepSeek', fams: [{ f: 'DeepSeek V4 Flash', d: '（展示用清單）', lines: ln(['凌波']) }, { f: 'DeepSeek V4 Pro', d: '（展示用清單）', lines: ln(['凌波']) }] },
+      { g: 'Claude', fams: [{ f: 'Claude Sonnet 4.5', d: '（展示用清單）', lines: ln(['凌波']) }] }] });
+    else if (m.t === 'model:pick') back({ t: 'model:res', ok: true, cur: m.family + ' · ' + m.line });
+    else if (m.t === 'model:native') toast('展示模式：在 LunaTalk 裡會打開平台的模型選單');
+  }
   function demoHandle(m) {
+    if (String(m.t).indexOf('model:') === 0) return demoModel(m);
     if (m.t === 'fill' && m.send) {
       hist.push({ r: 'u', t: m.text }); renderStream(); setBusy(true); onConsumed([]);
       setTimeout(function () {
