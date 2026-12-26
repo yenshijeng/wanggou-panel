@@ -13,7 +13,7 @@
   function post(m) { if (DEMO) return demoHandle(m); try { parent.postMessage(Object.assign({ lt: 1 }, m), '*'); } catch (e) {} }
   window.addEventListener('message', function (e) {
     var d = e.data; if (!d || d.lt !== 1) return;
-    if (d.t === 'hist') { hist = d.items || []; renderStream(); setBusy(!!d.busy); if (!d.busy) stPlace(); }
+    if (d.t === 'hist') { hist = d.items || []; renderStream(); setBusy(!!d.busy); if (!d.busy) { stPlace(); clearTimeout(fmtT); fmtT = setTimeout(fmtCheck, 2500); } }
     else if (d.t === 'busy') setBusy(!!d.on);
     else if (typeof d.t === 'string' && d.t.indexOf('model:') === 0 && window.LTModelUI) { LTModelUI.handle(d); cfModelTxt(); }
     else if (d.t === 'conv') { curRv = d.rv | 0; onConv(d.id || '', d.u | 0, d.run || '', d.bak || '', d.role || '', d.cloud || ''); }
@@ -123,11 +123,10 @@
         s = null; ST.del(key()); RW.load().then(function () { RW.clear(); });
         toast('偵測到這個對話重新開始，舊角色已備份');
       }
-      /* 平台的「刪除」是清空整段對話、對話編號不變：畫面只剩開場白，存檔卻已經開局過 → 當成重新開始，舊角色備份起來 */
-      if (s && u === 0 && (s.uSeen === undefined ? s.phase === 'play' : s.uSeen > 0)) {
-        ST.set(key() + '~old~' + Date.now(), s); ST.del(key()); clearTimeout(bakT); post({ t: 'bak', conv: conv, code: '' }); post({ t: 'brief', data: null, conv: conv });
-        cf = s.form || cf; s = null; RW.load().then(function () { RW.clear(); }); toast('這個對話被清空重來了，舊角色已備份');
-      }
+      /* 平台的「刪除」是清空整段對話、對話編號不變：畫面只剩開場白，存檔卻已經玩過。
+         不立刻清掉：平台重新開啟時可能先只顯示開場白、歷史還沒載完。10 秒後還是只有開場白，才問玩家 */
+      clearTimeout(wipeT); if (u > 0 && $('modal').dataset.wipe) closeModal();
+      if (s && u === 0 && (s.uSeen === undefined ? s.phase === 'play' : s.uSeen > 0)) { var wid = conv; wipeT = setTimeout(function () { if (conv === wid && userCnt === 0 && S) askWipe(); }, 10000); }
       if (s && u > (s.uSeen | 0)) { s.uSeen = u; ST.set(key(), s); }
       if (s && s.runSig === undefined) { s.runSig = curRun; ST.set(key(), s); }
       RW.load();
@@ -139,6 +138,17 @@
     });
   }
   function resume() { if (S) checkEnd(); }
+  var wipeT = 0;
+  function askWipe() {
+    var nm = S.player.name;
+    modal('<h3>這個對話好像清空重來了</h3><p>畫面上只剩開場白，但面板裡還有「' + esc(nm) + '」的存檔。</p><p class="small">剛刪除對話、想重新開始，選「重新登記」，舊角色會另外備份。只是畫面還沒載完，選「繼續用原本的角色」。</p><div class="nav"><button class="btn" id="wpKeep">繼續用原本的角色</button><button class="btn pri" id="wpNew">重新登記</button></div>', true);
+    $('modal').dataset.wipe = '1';
+    $('wpKeep').onclick = function () { S.uSeen = 0; save(); closeModal(); };
+    $('wpNew').onclick = function () {
+      keepOld(S); ST.del(key()); clearTimeout(bakT); post({ t: 'bak', conv: conv, code: '' }); post({ t: 'brief', data: null, conv: conv });
+      cf = S.form || cf; S = null; RW.clear(); render(); arm(); closeModal(); toast('舊角色已備份：' + nm); openCreate();
+    };
+  }
 
   function parseBlock(text) { return WG.parseBlock(text); }
   function onEvents(d) {
@@ -150,9 +160,12 @@
     if ((S.evd || []).indexOf(d.id) >= 0 || (d.alt && (S.evd || []).indexOf(d.alt) >= 0)) { post({ t: 'ingested', id: d.id, status: 'ok' }); return; }
     /* 更早回合的回覆換了指紋又被送來（換模板、重畫），後面的回合都已套用過：只記下、不重套 */
     if (RW.beforeEvents({ id: d.id, pu: d.pu }) === 'stale') { S.evd = (S.evd || []).concat(d.id).slice(-40); save(); post({ t: 'ingested', id: d.id, status: 'ok' }); return; }
+    var had = {}, hadN = Object.keys(S.npcs); S.items.forEach(function (i) { had[i.name] = 1; });
     var r = E.turn(S, j.events);   /* 套用事件、回合數 +1、時空列校正 */
+    S.items.forEach(function (i) { if (!had[i.name]) i.nw = S.turns | 0; }); Object.keys(S.npcs).forEach(function (n) { if (hadN.indexOf(n) < 0) S.npcs[n].nw = S.turns | 0; });
     S.evd = (S.evd || []).concat(d.id).slice(-40);
     save(); render();
+    if (Object.keys(S.npcs).length !== hadN.length) renderStream();   /* 新人物的頭像補進劇情 */
     post({ t: 'ingested', id: d.id, status: 'ok', msg: r.msg });
     if (r.msg) toast(r.msg);
     checkEnd();
@@ -207,6 +220,26 @@
     save(); render(); post({ t: 'brief', data: E.brief(S), conv: conv }); arm();
   }
 
+  /* 最新一則回覆少了什麼就在下一則訊息提醒 AI；同一則只提醒一次 */
+  var fmtT = 0;
+  function fmtCheck() {
+    if (!S || S.phase !== 'play' || S.dead || busy || !hist.length || !hist.some(function (h) { return h.r === 'u'; })) return;
+    var last = hist[hist.length - 1]; if (!last || last.r !== 'a' || !last.tg) return;
+    var bl = last.b || [], tg = last.tg, miss = [], txt = bl.filter(function (b) { return b.k === 'p' || b.k === 'd'; }).map(function (b) { return b.t; }).join('');
+    var sig = txt.length + ':' + ((bl[0] && bl[0].t) || '').slice(0, 30) + txt.slice(0, 20); if (S.fmtSig === sig) return;
+    if (!txt) miss.push('正文是空的（故事只寫在思考裡，或沒有寫）'); else if (!tg.p) miss.push('正文與對白沒有包在標籤裡');
+    if (!tg.b) miss.push('沒有輸出 hc-btn 行動按鈕');
+    if (!tg.s) miss.push('沒有 hc-st 時空列');
+    /* 沒附 wg 區塊、正文卻像有收支或得失：請它補送（真的沒有就不必） */
+    var ev = !tg.e && /成交|入帳|扣款|下單|付(了|給|出)|收下|找零|\d\s*pt|[銅銀金]幣|放進物品箱|收進物品箱/.test(txt);
+    if (!miss.length && !ev) return;
+    S.fmtSig = sig; var a = [];
+    if (miss.length) a.push('上回合的回覆沒有照輸出格式寫：' + miss.join('、') + '。這回合起恢復：正文一定要寫出來；時空列寫成 <p class="hc-st">…</p>，旁白寫成 <p class="hc-p">…</p>，對白寫成 <p class="hc-d">【名字】「台詞」</p>，最後輸出 3 顆 <hc-btn send="…">…</hc-btn>');
+    if (ev) a.push('上回合的回覆沒有附 wg 區塊，面板什麼都沒記到；上回合如果真的有買賣、收支或得失物品，這回合的 wg 區塊先補送那些事件，再寫這回合的；沒有就不必補');
+    addFix(a.join('；')); save();
+    if (ev) toast('這回合 AI 沒有附帳目，下一則訊息會請它補記');
+  }
+
   /* ---------- 劇情串流 ---------- */
   function npcOf(name) {
     if (!S || !name) return null;
@@ -220,7 +253,8 @@
     }
     return hit;
   }
-  function npcSrc(name) { var n = npcOf(name); return n ? (WG.img.src(name) || sil(n.sex)) : ''; }
+  function npcSrc(name) { var n = npcOf(name); return n ? (WG.img.npc(nameOf(name), n) || sil(n.sex)) : ''; }
+  function nameOf(name) { var n = npcOf(name), k; if (S.npcs[name] === n) return name; for (k in S.npcs) if (S.npcs[k] === n) return k; return name; }
   function face(name) { return pic(npcSrc(name), name, 'fa'); }
   var CJK = '[㐀-鿿　-〿＀-￯]';
   var FW = { ',': '，', '?': '？', '!': '！', ':': '：', ';': '；' };
@@ -264,7 +298,8 @@
   }
   $('stream').addEventListener('click', function (e) {
     if (e.target.closest('[data-open]')) { sendOpen(); return; }
-    var b = e.target.closest('[data-send]'); if (b) sendText(b.dataset.send);
+    var b = e.target.closest('[data-send]'); if (!b) return;
+    if (btnSend()) sendText(b.dataset.send); else draft(b.dataset.send);
   });
 
   /* ---------- 三欄 ---------- */
@@ -286,7 +321,7 @@
     $('tHurt').textContent = '❤ ' + (hi > 0 || S.dead ? S.hurt : '健康');
     $('tHurt').classList.toggle('warn', hi > 0 || !!S.dead);
     $('tHint').textContent = S.weather || '';
-    $('meAvatar').outerHTML = '<div class="avatar" id="meAvatar">' + pic(WG.img.src('玩家') || sil('男'), p.name, 'av-in') + '</div>';
+    $('meAvatar').outerHTML = '<div class="avatar" id="meAvatar" data-a="pic" data-tip="點一下換頭像">' + pic(WG.img.player(p), p.name, 'av-in') + '</div>';
     $('meName').textContent = p.name;
     $('meSub').textContent = [p.age ? p.age + '歲' : '', p.who].filter(Boolean).join('・');
     $('mePt').innerHTML = '<div class="ptbox"><small>香格里拉餘額</small><b>' + E.fmt(S.res.pt) + '<small> pt</small></b></div>';
@@ -320,13 +355,13 @@
       return '<button data-tab="' + esc(c) + '"' + (c === itemTab ? ' class="on"' : '') + (c === TR ? ' title="垃圾桶"' : '') + '>' + esc(c) + (n ? ' ' + n : '') + '</button>';
     }).join('');
     var isT = itemTab === TR, src = isT ? trash : S.items, h = '';
-    src.forEach(function (i, x) { if (isT || itemTab === '全部' || i.cat === itemTab) h += '<button class="cell" data-it="' + (isT ? 't' : 'i') + x + '" data-tip="' + esc(i.name + (i.desc ? '：' + i.desc : '') + (i.from ? '（' + i.from + '）' : '')) + '"><b>' + esc(i.name) + '</b>' + (i.n > 1 ? '<i>×' + E.fmt(i.n) + '</i>' : '') + '</button>'; });
+    src.forEach(function (i, x) { if (isT || itemTab === '全部' || i.cat === itemTab) h += '<button class="cell" data-it="' + (isT ? 't' : 'i') + x + '" data-tip="' + esc(i.name + (i.desc ? '：' + i.desc : '') + (i.from ? '（' + i.from + '）' : '')) + '"><span class="ii" style="' + esc(WG.img.item(i)) + '"></span><b>' + esc(i.name) + '</b>' + (i.nw && !isT && i.nw === (S.turns | 0) ? '<em class="nw">新</em>' : '') + (i.n > 1 ? '<i>×' + E.fmt(i.n) + '</i>' : '') + '</button>'; });
     $('items').innerHTML = h || '<div class="none">' + (isT ? '垃圾桶是空的' : '空') + '</div>';
     $('itemFoot').innerHTML = isT && trash.length ? '<p class="small">清空前都撿得回來。<button class="btn sm" id="trClr">清空垃圾桶</button></p>' : '';
 
     var qs = S.quests.filter(function (q) { return !q.done; });
     $('quests').innerHTML = qs.length ? qs.map(function (q) {
-      return '<li data-tip="' + esc(q.note || '') + '">' + esc(q.name) + ' <small>' + esc(q.stage || '') + '</small></li>';
+      return '<li data-quest="' + esc(q.name) + '" data-tip="' + esc((q.note ? q.note + '　' : '') + '（點一下可以標為完成或放棄）') + '">' + esc(q.name) + ' <small>' + esc(q.stage || '') + '</small></li>';
     }).join('') : '<li class="empty">目前沒有</li>';
   }
   function purseText() { return WG.COINS.map(function (c) { return c.name + ' ' + (S.res[c.key] | 0); }).join('、'); }
@@ -334,7 +369,7 @@
   $('items').addEventListener('click', function (e) {
     var b = e.target.closest('[data-it]'); if (!b || !S) return; $('tip').hidden = true;
     var tr = b.dataset.it[0] === 't', x = +b.dataset.it.slice(1), it = (tr ? S.trash : S.items)[x]; if (!it) return;
-    var info = '<h3>' + esc(it.name) + (it.n > 1 ? ' <small>×' + E.fmt(it.n) + '</small>' : '') + '</h3><p>' + esc(it.desc || '沒有說明。') + '</p><p class="small">' + esc([it.cat, it.from ? '來源：' + it.from : ''].filter(Boolean).join('｜')) + '</p>';
+    var info = '<span class="it-pic" style="' + esc(WG.img.item(it)) + '"></span><h3>' + esc(it.name) + (it.n > 1 ? ' <small>×' + E.fmt(it.n) + '</small>' : '') + '</h3><p>' + esc(it.desc || '沒有說明。') + '</p><p class="small">' + esc([it.cat, it.from ? '來源：' + it.from : ''].filter(Boolean).join('｜')) + '</p>';
     if (tr) {
       modal(info + '<div class="nav"><button class="btn" data-a="close">關閉</button><button class="btn pri" id="itBack">撿回物品箱</button></div>');
       $('itBack').onclick = function () { E.trashRecover(S, x); save(); render(); closeModal(); toast('撿回' + it.name); };
@@ -358,15 +393,46 @@
   function npcCard(n) {
     var v = S.npcs[n], c = relColor(v.rel), fv = (v.st && v.st.favor) | 0;
     var stats = PK.allNpcStats(S.pack).map(function (d) { return '<span class="ns' + '' + '">' + esc(d.name) + ' ' + ((v.st && v.st[d.key]) | 0) + '</span>'; }).join('');
-    var src = WG.img.src(n);
+    var src = WG.img.npc(n, v);
     return '<details class="npc" style="border-left-color:' + c + '"><summary>' + face(n) +
-      '<span class="nm"><b>' + esc(n) + '</b><small>' + esc([v.who, v.age ? v.age + '歲' : ''].filter(Boolean).join('・')) + '</small></span>' +
+      '<span class="nm"><b>' + esc(n) + (v.nw && v.nw === (S.turns | 0) ? ' <em class="nw">新</em>' : '') + '</b><small>' + esc([v.who, v.age ? v.age + '歲' : ''].filter(Boolean).join('・')) + '</small></span>' +
       '<span class="fv" style="color:' + c + '">' + esc(v.rel || '陌生') + ' ' + fv + '</span></summary>' +
       '<div class="bd">' + (src ? '<img class="npc-pic" src="' + esc(src) + '" data-zoom="' + esc(src) + '" alt="">' : '') +
       '<div class="nss">' + stats + '</div>' + (v.aka && v.aka.length ? '<small>曾用名：' + esc(v.aka.join('、')) + '</small><br>' : '') +
       esc(v.desc || '') + (v.where ? '<br>📍 ' + esc(v.where) : '') + (v.gone ? '<br>✝ ' + esc(v.gone) : '') +
-      '<div class="npc-acts"><button data-ren="' + esc(n) + '">改名／合併</button></div></div></details>';
+      '<div class="npc-acts"><button data-ren="' + esc(n) + '">改名／合併</button>' + (v.gone ? '<button data-alive="' + esc(n) + '">其實還活著</button>' : '<button data-dead="' + esc(n) + '">標記已故</button>') + '</div></div></details>';
   }
+  /* 玩家在面板做的更正，跟下一則訊息一起告訴 AI */
+  function addFix(t) { S.fix = (S.fix ? S.fix + '；' : '') + t; }
+  /* 補登人物：AI 沒送 npc 事件時，玩家輸入名字，面板先建檔，下回合請 AI 補齊 */
+  $('npcAdd').onclick = function () {
+    if (!S) return;
+    modal('<h3>＋補登人物</h3><p class="small">劇情裡已經出場、人物欄卻沒有的人。面板先建檔，下回合請 AI 補上身分、年紀與外貌。</p><div class="fld"><label>名字（照劇情裡的寫法）</label><input id="naName" maxlength="12" placeholder="例如：瑟琳妲"></div><div class="nav"><button class="btn" data-a="close">取消</button><button class="btn pri" id="naGo">補登</button></div>');
+    $('naName').focus();
+    $('naGo').onclick = function () {
+      var n = ($('naName').value || '').replace(/[\s【】「」]/g, '').slice(0, 12); if (!n) return toast('請輸入名字');
+      if (n === S.player.name) return toast('不能用主角的名字');
+      if (npcOf(n)) return toast(n + ' 已經在人物欄');
+      var v = E.npc(S, n); if (!v) return; v.nw = S.turns | 0; v.where = S.place || '';
+      addFix('玩家補登人物：「' + n + '」已在劇情中出場，但面板沒有資料；這回合請在 wg 區塊送一筆 npc 事件補齊（name、who、age、sex、where、desc），之後有變化照常回報');
+      save(); render(); closeModal(); toast('已補登 ' + n + '，下回合 AI 會補上資料');
+    };
+  };
+  /* 任務手動結案：AI 漏送完成事件時玩家自己收掉 */
+  $('quests').addEventListener('click', function (e) {
+    var li = e.target.closest('[data-quest]'); if (!li || !S) return;
+    var q = S.quests.filter(function (x) { return x.name === li.dataset.quest && !x.done; })[0]; if (!q) return;
+    modal('<h3>📜 ' + esc(q.name) + '</h3>' + (q.note ? '<p>' + esc(q.note) + '</p>' : '') + '<p class="small">劇情裡已經結束、面板卻沒收掉時，可以在這裡手動結案。下回合會告訴 AI。</p><div class="nav"><button class="btn" data-a="close">取消</button><button class="btn" id="qGiveUp">放棄</button><button class="btn pri" id="qDone">完成</button></div>');
+    var end = function (how) { q.done = true; addFix('玩家把任務「' + q.name + '」標為' + how + '，不必再送這個任務的事件'); E.log(S, how + '任務：' + q.name + '（手動）'); save(); render(); closeModal(); toast(how + '：' + q.name); };
+    $('qDone').onclick = function () { end('完成'); }; $('qGiveUp').onclick = function () { end('放棄'); };
+  });
+  /* 換頭像 */
+  function openPic() {
+    if (!S) return; var cur = WG.img.playerCode(S.player);
+    modal('<h3>換頭像</h3><div class="pics" id="pics">' + picBtns(cur) + '</div>');
+    $('pics').onclick = function (e) { var b = e.target.closest('[data-pic]'); if (!b) return; S.player.pic = b.dataset.pic; save(); render(); closeModal(); };
+  }
+  function picBtns(cur) { return WG.img.PLAYER.map(function (c) { return '<button type="button" data-pic="' + c + '"' + (c === cur ? ' class="on"' : '') + '><img src="' + WG.img.av(c) + '" alt=""></button>'; }).join(''); }
   /* 改名／合併：劇情裡取了名字、或 AI 用新名字另建了一筆時用；下回合告訴 AI */
   function openRename(n) {
     if (!S || !S.npcs[n]) return;
@@ -387,7 +453,16 @@
     };
   }
   ['scene', 'npcs'].forEach(function (id) {
-    $(id).addEventListener('click', function (e) { var b = e.target.closest('[data-ren]'); if (b) openRename(b.dataset.ren); });
+    $(id).addEventListener('click', function (e) { var b = e.target.closest('[data-ren],[data-dead],[data-alive]'); if (!b || !S) return;
+      if (b.dataset.ren) return openRename(b.dataset.ren);
+      var n = b.dataset.dead || b.dataset.alive, v = S.npcs[n]; if (!v) return;
+      if (b.dataset.alive) { delete v.gone; addFix('玩家更正：「' + n + '」其實還活著'); E.log(S, n + '其實還活著（手動）'); save(); render(); return toast(n + ' 已改回在世'); }
+      modal('<h3>✝ ' + esc(n) + '</h3><div class="fld"><label>怎麼死的（下回合會告訴 AI）</label><input id="ngWhy" maxlength="20" value="已身亡"></div><div class="nav"><button class="btn" data-a="close">取消</button><button class="btn pri" id="ngGo">標記已故</button></div>');
+      $('ngGo').onclick = function () {
+        v.gone = ($('ngWhy').value || '').trim().slice(0, 20) || '已身亡'; S.scene = S.scene.filter(function (x) { return x !== n; });
+        addFix('玩家更正：「' + n + '」已經死亡（' + v.gone + '），之後不要再讓他出場或行動'); E.log(S, n + '已故：' + v.gone + '（手動）'); save(); render(); closeModal(); toast(n + ' 已標記為已故');
+      };
+    });
   });
   $('itemTabs').addEventListener('click', function (e) {
     var b = e.target.closest('[data-tab]'); if (b) { itemTab = b.dataset.tab; render(); }
@@ -404,7 +479,7 @@
     tip.style.left = Math.max(6, x) + 'px'; tip.style.top = Math.max(6, y) + 'px';
   });
   function modal(html, lock) { $('mBody').innerHTML = html; $('modal').hidden = false; if (lock) $('modal').dataset.lock = '1'; else delete $('modal').dataset.lock; }
-  function closeModal() { $('modal').hidden = true; delete $('modal').dataset.lock; }
+  function closeModal() { $('modal').hidden = true; delete $('modal').dataset.lock; delete $('modal').dataset.wipe; }
   var toastT = 0;
   function toast(s) { var t = $('toast'); t.textContent = s; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(function () { t.hidden = true; }, 3200); }
 
@@ -418,6 +493,7 @@
     else if (act === 'menu') openMenu();
     else if (act === 'cloud') { if (cs.st === 'conflict') openConflict(); else openMenu(); }
     else if (act === 'edit') openEdit();
+    else if (act === 'pic') openPic();
     else if (act === 'world') openWorldInfo();
     else if (act === 'lore') modal('<h3>見聞</h3>' + (S && S.lore.length ? '<ul>' + S.lore.map(function (l) { return '<li><b>' + esc(l.name) + '</b>：' + esc(l.text) + '</li>'; }).join('') + '</ul>' : '<p>尚無。</p>'));
     else if (act === 'log') modal('<h3>紀事</h3>' + (S ? '<ul>' + S.log.slice().reverse().map(function (l) { return '<li><small>' + esc(l.t) + '</small> ' + esc(l.s) + '</li>'; }).join('') + '</ul>' : '<p>尚無。</p>'));
@@ -461,6 +537,26 @@
     old();
   }
   function impFix(s) { var c = s.player && s.player.img; if (c && c.pd) { c.data = c.pd; delete c.pd; c.st = 'ok'; } if (!s.mode) s.mode = MODE; if (curRole) s.role = curRole; if (WG.img) WG.img.retryFailed(s); return s; }
+  function btnSend() { try { return localStorage.getItem('wg-btnsend') !== '0'; } catch (e) { return true; } }
+  /* 找回先前的角色：重新開始、刪除、清空時都會備份；同一張卡的才列，這個對話的排前面 */
+  function openOld() {
+    var none = '<h3>找回先前的角色</h3><p>沒有找到備份的角色。</p><p class="small">瀏覽器會清資料的話，請改用存檔碼或雲端存檔保存。</p><div class="nav"><button class="btn" data-a="close">關閉</button></div>';
+    ST.keys('conv:').then(function (ks) {
+      return Promise.all(ks.filter(function (k) { return k.indexOf('~old~') > 0; }).map(function (k) { return ST.get(k).then(function (s) { return s && s.player && s.pack && !otherCard(s) ? { k: k, s: s } : null; }); }));
+    }).then(function (list) {
+      list = list.filter(Boolean).map(function (o) { var x = +o.k.split('~old~')[1]; return { k: o.k, s: o.s, t: x > 1e12 ? x : (o.s.savedAt || o.s.created || 0), mine: o.k.indexOf(key() + '~old~') === 0 }; })
+        .sort(function (a, b) { return (b.mine - a.mine) || (b.t - a.t); }).slice(0, 20);
+      if (!list.length) return modal(none);
+      modal('<h3>找回先前的角色</h3><p class="small">選一個換回來；目前的角色會先備份。</p>' + list.map(function (o, i) {
+        return '<p><button class="btn" data-old="' + i + '">' + esc(o.s.player.name) + '・' + esc(E.timeLabel(o.s)) + '・' + E.fmt((o.s.res && o.s.res.pt) | 0) + ' pt</button><br><small>' + (o.mine ? '這個對話' : '其他對話') + (o.t ? '・備份於 ' + esc(when(o.t)) : '') + '</small></p>';
+      }).join('') + '<div class="nav"><button class="btn" data-a="close">關閉</button></div>');
+      [].forEach.call($('mBody').querySelectorAll('[data-old]'), function (b) { b.onclick = function () {
+        var o = list[+b.dataset.old]; keepOld(S); if (o.mine) ST.del(o.k);
+        applySave(JSON.parse(JSON.stringify(o.s)), '已換回：');
+      }; });
+    }).catch(function () { toast('讀取備份失敗'); });
+  }
+  function keepOld(s) { if (s && s.player) ST.set(key() + '~old~' + Date.now(), s); }
   function openMenu() {
     modal('<h3>存檔與設定</h3>' +
       '<p><button class="btn" id="mExp">匯出存檔碼</button> <button class="btn" id="mCopy">複製</button> <button class="btn" id="mImp">匯入存檔碼</button></p>' +
@@ -468,6 +564,8 @@
       '<textarea id="mCode" rows="5" style="width:100%;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px" placeholder="存檔碼"></textarea>' +
       '<p class="small">存檔跟著這個對話。換新對話時可以用匯入接續。存檔碼只能匯入同一張卡。</p>' +
       '<div id="mCloud" class="cloud"></div>' +
+      '<p><label class="ck"><input type="checkbox" id="mBtn"' + (btnSend() ? ' checked' : '') + '> 劇情選項按了直接送出（不勾：先填進輸入框，可以改了再送）</label></p>' +
+      '<p><button class="btn" id="mOld">找回先前的角色</button></p>' +
       '<p><button class="btn" id="mReset" style="border-color:var(--red);color:var(--red)">刪除這個對話的角色，重新登記</button></p>');
     $('mExp').onclick = function () { if (!S) return toast('沒有角色'); expCode(function (code) { $('mCode').value = code; $('mCode').select(); toast('存檔碼已產生（' + code.length + ' 字），按「複製」帶走'); }, false); };
     $('mCopy').onclick = function () { copyBox($('mCode')); };
@@ -488,8 +586,11 @@
     };
     $('mUp').onclick = function () { $('mFile').click(); };
     $('mFile').onchange = function () { var f = this.files && this.files[0]; if (!f) return; var r = new FileReader(); r.onload = function () { $('mCode').value = String(r.result || '').trim(); doImp(r.result); }; r.readAsText(f); this.value = ''; };
+    $('mOld').onclick = openOld;
+    $('mBtn').onchange = function () { try { localStorage.setItem('wg-btnsend', this.checked ? '1' : '0'); } catch (e) {} toast(this.checked ? '選項按了直接送出' : '選項會先填進輸入框'); };
     $('mReset').onclick = function () {
-      if (!confirm('確定刪除這個對話的角色？')) return;
+      if (!confirm('確定刪除這個對話的角色？（會先備份，之後可以從「找回先前的角色」換回來）')) return;
+      keepOld(S);
       ST.del(key()); clearTimeout(bakT); post({ t: 'bak', conv: conv, code: '' }); S = null; RW.clear(); render(); arm(); post({ t: 'brief', data: null, conv: conv }); closeModal(); openCreate();
     };
     renderCloud();
@@ -854,12 +955,15 @@
       '<div class="row2"><div class="fld"><label>姓名</label><input id="cfName" maxlength="12" value="' + esc(cf.name) + '" placeholder="例：濱田健一"></div>' +
       '<div class="fld"><label>年齡 <small>（30～55）</small></label><input id="cfAge" type="number" inputmode="numeric" min="30" max="55" value="' + esc(cf.age) + '"></div></div>' +
       '<div class="fld"><label>外貌 <small>（一句話，可空）</small></label><input id="cfLook" maxlength="60" value="' + esc(cf.look) + '" placeholder="例：微胖、戴眼鏡、下巴有鬍渣"></div>' +
+      '<div class="fld"><label>頭像 <small>（之後點頭像可以換）</small></label><div class="pics" id="cfPics">' + picBtns(cf.pic || WG.img.playerCode({ age: cf.age })) + '</div></div>' +
       '<div class="fld"><label>轉生前的職業 <small>（決定你做什麼比較順手）</small></label><div class="jobs" id="cfJobs">' +
       WG.JOBS.map(function (j) { return '<button type="button" data-job="' + j.name + '"' + (cf.job === j.name ? ' class="on"' : '') + '><b>' + j.name + '</b><span>◎ ' + j.good + '</span><span class="bad">△ ' + j.bad + '</span></button>'; }).join('') +
       '<button type="button" data-job="自訂"' + (cf.job === '自訂' ? ' class="on"' : '') + '><b>自訂</b><span>自己寫，擅長與不擅長由 AI 依常識判斷</span></button></div>' +
       '<input id="cfCustom" maxlength="40" value="' + esc(cf.custom) + '" placeholder="例：便利商店店長，二十年夜班"' + (cf.job === '自訂' ? '' : ' hidden') + '></div>' +
       (window.LTModelUI ? '<div class="fld"><label>AI 模型 <small>（之後也能在頂欄換）</small></label><button class="btn sm" id="cfModel" type="button"></button></div>' : '') +
       '<div class="nav"><button class="btn" data-a="min">回聊天</button><button class="btn pri" id="cfGo">確認，開始異世界生活</button></div></div>', true);
+    $('cfPics').onclick = function (e) { var b = e.target.closest('[data-pic]'); if (!b) return; cf.pic = b.dataset.pic; [].forEach.call(this.children, function (x) { x.classList.toggle('on', x === b); }); };
+    $('cfAge').addEventListener('change', function () { if (!cf.pic) $('cfPics').innerHTML = picBtns(WG.img.playerCode({ age: this.value })); });
     $('cfJobs').onclick = function (e) {
       var b = e.target.closest('[data-job]'); if (!b) return; cf.job = b.dataset.job;
       [].forEach.call(this.children, function (x) { x.classList.toggle('on', x === b); });
@@ -874,6 +978,7 @@
       if (!(cf.age >= 30 && cf.age <= 55)) { $('cfAge').focus(); return toast('年齡要在 30～55 之間'); }
       if (cf.job === '自訂' && !cf.custom) { $('cfCustom').focus(); return toast('請描述你的前職'); }
       S = E.createWG({ name: cf.name, age: cf.age, look: cf.look, job: cf.job, custom: cf.custom, gender: '男', who: cf.job === '自訂' ? cf.custom : cf.job }, conv, MODE);
+      if (cf.pic) S.player.pic = cf.pic;
       S.uSeen = userCnt; S.runSig = curRun; RW.clear();
       closeModal(); save(); render(); renderStream(); sendOpen();
     };
@@ -1007,6 +1112,20 @@
       }, 500);
     } else if (m.t === 'min') toast('展示模式：在 LunaTalk 裡會回到平台聊天');
   }
+
+  /* 頁面開著不關會一直用舊版：每三分鐘（和切回頁面時）比對線上的版本，不同就亮按鈕，玩家點了才更新 */
+  var upT = 0;
+  function upCheck() {
+    if (DEMO || document.hidden || $('upBtn') || Date.now() - upT < 60000) return; upT = Date.now();
+    fetch('index.html?_=' + upT, { cache: 'no-store' }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (h) {
+      var list = h.match(/(?:src|href)="(?:js|css)\/[^"]+\?v=[^"]+"/g) || [];
+      if ($('upBtn') || !list.some(function (x) { return !document.querySelector('[' + x + ']'); })) return;
+      var b = document.createElement('button'); b.id = 'upBtn'; b.className = 'btn pri'; b.textContent = '面板有新版，點這裡更新（進度會保留）';
+      b.onclick = function () { if (S) save(); b.disabled = true; setTimeout(function () { var u = new URL(location.href); u.searchParams.set('_', Date.now()); location.replace(u.href); }, 600); };
+      document.body.appendChild(b);
+    }).catch(function () {});
+  }
+  setInterval(upCheck, 180000); document.addEventListener('visibilitychange', upCheck);
 
   render(); renderStream();
   if (DEMO) { document.title += '（展示模式）'; onConv('demo', 0); }

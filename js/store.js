@@ -91,5 +91,21 @@ WG.store = (function () {
     if (typeof DecompressionStream === 'undefined') return Promise.reject(new Error('這個瀏覽器不能讀壓縮存檔碼'));
     return pipe(unb64(c.slice(ZP.length)), DecompressionStream).then(function (u) { return JSON.parse(new TextDecoder().decode(u)); });
   }
-  return { get: get, set: set, del: del, probe: probe, exportCode: exportCode, importCode: importCode, exportCodeZ: exportCodeZ, importCodeZ: importCodeZ };
+  /* 列出某前綴的存檔鍵（找回被備份的舊角色用） */
+  function keys(prefix) {
+    var P = k(prefix), out = {};
+    Object.keys(mem).forEach(function (x) { if (x.indexOf(prefix) === 0) out[x] = 1; });
+    try { for (var i = 0; i < localStorage.length; i++) { var lk = localStorage.key(i); if (lk && lk.indexOf(P) === 0) out[lk.slice(GAME.length + 1)] = 1; } } catch (e) {}
+    function done() { return Object.keys(out); }
+    return open().then(function (db) {
+      return new Promise(function (res) {
+        try {
+          var q = db.transaction(OS, 'readonly').objectStore(OS).getAllKeys();
+          q.onsuccess = function () { (q.result || []).forEach(function (x) { x = String(x); if (x.indexOf(P) === 0) out[x.slice(GAME.length + 1)] = 1; }); res(done()); };
+          q.onerror = function () { res(done()); };
+        } catch (e) { res(done()); }
+      });
+    }).catch(done);
+  }
+  return { get: get, set: set, del: del, keys: keys, probe: probe, exportCode: exportCode, importCode: importCode, exportCodeZ: exportCodeZ, importCodeZ: importCodeZ };
 })();

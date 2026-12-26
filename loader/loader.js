@@ -1,5 +1,5 @@
 (function(){
-/* 中年男的異世界網購生活 面板載入器 v0.1（分支自 sim-panel 載入器 v0.7；對話編號、回溯、手機取字的做法與沿革見該檔） */
+/* 中年男的異世界網購生活 面板載入器 v0.2：對白誤包、正文沒包標籤時撿回文字，回報格式標籤與有沒有事件區塊，換卡後重掛送出掛鉤（同修仙 v0.14～v0.16、三國 v0.3）。（分支自 sim-panel 載入器 v0.7；對話編號、回溯、手機取字的做法與沿革見該檔） */
 if(window.WGP)return;
 var MODE='all';
 var URL_='https://yenshijeng.github.io/wanggou-panel/',SEEN='wg.embed.seen.v1',UIK='wg.embed.ui.v1.'+MODE,BRK='wg.brief.v2.'+MODE,BUIK='wg.brief.ui.v1',OPN='[['+'WG]]',CLS='[['+'/WG]]',TAILK='（以上是'+'面板狀態';
@@ -95,7 +95,7 @@ if(!list.length)return;var sig=cvId+'|'+list.join(',');if(sig!==tlSig){tlSig=sig
 function loreAdd(A,t){var keys=(A.lk||[]).slice(),pool=A.pool||[];if(!pool.length)return{obj:A.obj,keys:keys};var x=String(t||'').replace(/[​\s]/g,''),hit=pool.filter(function(e){return (e.a||[]).some(function(k){return k&&k.length>=2&&x.indexOf(k)>=0})}).slice(0,A.mx||6);if(!hit.length)return{obj:A.obj,keys:keys};
 var o=JSON.parse(JSON.stringify(A.obj));hit.forEach(function(e){if(!Array.isArray(o[e.c]))o[e.c]=[];o[e.c].push(e.l);keys.push(e.k)});return{obj:o,keys:keys}}
 function blkTxt(el){var c=el.cloneNode(true);[].forEach.call(c.querySelectorAll('br'),function(b){b.replaceWith('\n')});return (c.textContent||'').replace(/\n{3,}/g,'\n\n').trim()}
-function isDlg(t){var m0=t.match(/^[「『][^」』]*[」』]/);return (!!m0&&m0[0].length===t.length)||/^[^\s：:「」]{1,10}[：:]\s*[「『]/.test(t)}
+function isDlg(t){var m0=t.match(/^[「『][^」』]*[」』]/);return (!!m0&&m0[0].length===t.length)||/^[^\s：:「」]{1,10}[：:]\s*[「『]/.test(t)||/^[【〔［\[〖]\s*[^】〕］\]〗\s]{1,12}\s*[】〕］\]〗]\s*[「『]/.test(t)}
 function parseMsg(item){var rt=bodyEl(item),out=[];
 var els=rt.querySelectorAll('p,hc-btn,hc-collapse,.hc-hr,li');
 [].forEach.call(els,function(el){var tg=el.tagName;
@@ -107,9 +107,12 @@ if(tg==='HC-COLLAPSE'){out.push({k:'col',h:el.getAttribute('title')||'',t:blkTxt
 if(el.classList.contains('hc-hr')){out.push({k:'hr'});return}
 if(el.classList.contains('hc-h1'))return;
 var t2=blkTxt(el);if(!t2)return;
-var c=el.classList,k=c.contains('hc-st')?'st':c.contains('hc-d')?'d':c.contains('hc-p')?'p':isDlg(t2)?'d':'p';out.push({k:k,t:t2})});
+var c=el.classList,k=c.contains('hc-st')?'st':c.contains('hc-d')?'d':isDlg(t2)?'d':'p';out.push({k:k,t:t2})});
 if(!out.length){var tx=vtxt(rt);if(tx)tx.split(/\n+/).forEach(function(l){l=l.trim();if(l)out.push({k:isDlg(l)?'d':'p',t:l})})}
+/* 有時空列、按鈕，正文卻沒包在 <p> 裡（例如 Claude Sonnet 5 直接輸出純文字段落）：把標籤以外的文字撿回來，插在時空列後面 */
+else if(!out.some(function(b){return b.k==='p'||b.k==='d'||b.k==='col'})){var lo=looseTxt(rt),ins=[];if(lo)lo.split(/\n+/).forEach(function(l){l=l.trim();if(l)ins.push({k:isDlg(l)?'d':'p',t:l})});if(ins.length){var at=0;while(at<out.length&&out[at].k==='st')at++;out.splice.apply(out,[at,0].concat(ins))}}
 return out}
+function looseTxt(rt){var t='',SK='p,hc-btn,hc-collapse,hc-form,pre,.wg-ev,.hc-hr,.action-buttons,.message-actions,.thinking-panel,#wg-root,li,script,style';(function w(n){if(n.nodeType===3){t+=n.nodeValue;return}if(n.nodeType!==1)return;if(n!==rt&&n.matches&&n.matches(SK))return;if(n.tagName==='BR'){t+='\n';return}var d=window.getComputedStyle(n).display;if(d==='none')return;var k=d!=='contents'&&d.indexOf('inline')!==0;if(k)t+='\n';for(var c=n.firstChild;c;c=c.nextSibling)w(c);if(k)t+='\n'})(rt);return t.replace(/[ \t]*\n\s*/g,'\n').trim()}
 function vis(a){var on=a.some(function(e){return e.getClientRects().length>0});return on?a.filter(function(e){return e.getClientRects().length>0}):a}
 function msgs(sel){return vis([].slice.call(document.querySelectorAll(sel)).filter(function(m){return !root.contains(m)}))}
 function isUser(m){return m.classList.contains('is-user')||m.getAttribute('data-lt-role')==='user'}
@@ -123,7 +126,7 @@ function userText(m){var t=vtxt(bodyEl(m)),i=t.indexOf(OPN);if(i>=0)t=t.slice(0,
 /* 整段對話：最近 40 則交給面板畫劇情串流 */
 function histScan(){if(!ready)return;
 var w=welc(),all=w.i>0?w.all.slice(w.i):w.all;
-var items=[];all.slice(-40).forEach(function(m){if(isUser(m)){var t=userText(m);if(t)items.push({r:'u',t:t})}else{var b=parseMsg(m);if(b.length)items.push({r:'a',b:b})}});
+var items=[];all.slice(-40).forEach(function(m){if(isUser(m)){var t=userText(m);if(t)items.push({r:'u',t:t})}else{var b=parseMsg(m);if(b.length){var bb=bodyEl(m);items.push({r:'a',b:b,tg:{p:!!bb.querySelector('.hc-p,.hc-d'),b:!!bb.querySelector('hc-btn'),s:!!bb.querySelector('.hc-st'),e:!!evNode(m)}})}}});
 var sig=djb(JSON.stringify(items))+':'+items.length;
 if(sig!==histSig){histSig=sig;send({t:'hist',items:items,busy:waiting})}}
 /* 對話 ID：沿用 v1.3 */
@@ -174,9 +177,12 @@ window.WGP={ver:'0.7',mode:MODE,dispose:dispose};
 function ltmAttach(){if(window.LTModel)LTModel.attach({send:send,hide:function(){setOpen(false)}})}
 if(window.LTModel)ltmAttach();else{var lm=document.createElement('script');lm.src=URL_.replace(/\?.*$/,'')+'loader/lt-model.js?_='+Math.floor(Date.now()/600000);lm.onload=ltmAttach;document.head.appendChild(lm)}
 try{if(window.luna){
-if(typeof luna.beforeSend==='function')luna.beforeSend(function(t){try{
+var bsHook=function(t){try{
 if(typeof t!=='string'||!t.trim()||t.indexOf(OPN)>=0||!armed)return t;
-var L=loreAdd(armed,t),out=t+'\n\n'+OPN+JSON.stringify(L.obj)+CLS+armed.tail;send({t:'consumed',lore:L.keys});wOn();return out}catch(e){return t}});
+var L=loreAdd(armed,t),out=t+'\n\n'+OPN+JSON.stringify(L.obj)+CLS+armed.tail;send({t:'consumed',lore:L.keys});wOn();return out}catch(e){return t}};
+if(typeof luna.beforeSend==='function'){luna.beforeSend(bsHook);
+/* 從別張卡換過來時，舊載入器 dispose 會把掛鉤清掉：稍後重掛（已附狀態的訊息會跳過，不會附兩次） */
+[1500,4000].forEach(function(ms){setTimeout(function(){try{if(!gone&&window.luna===L0)luna.beforeSend(bsHook)}catch(e){}},ms)})}
 if(typeof luna.on==='function')luna.on('dispose',dispose);
 if(typeof luna.on==='function')try{luna.on('conversation:switch',function(){stick=null;cvLast=null;histSig='';setTimeout(function(){convWatch(true);histScan()},600)})}catch(e){}
 if(typeof luna.on==='function')luna.on('message:done',function(){wOff();setTimeout(function(){try{scan();histScan()}catch(e){}},300)})}}catch(e){}

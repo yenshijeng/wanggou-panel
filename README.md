@@ -10,11 +10,13 @@ LunaTalk 卡《中年男的異世界網購生活：從零開始的香格里拉�
 | js/wgpack.js | 世界包、硬幣、前職、風聲名稱、開局訊息 |
 | js/engine.js | 數值與事件、附給 AI 的狀態 |
 | js/app.js | 畫面、開局表單、物品箱、存檔、雲端 |
-| js/img.js | 圖片對照表（目前是空的，用剪影） |
+| js/img.js | 圖片對照：人名／身分 → 頭像、物品名 → 物品圖；加關鍵字改這裡 |
+| img/av、img/items.webp | 頭像 50 張；物品圖 197 張合成一張 |
+| tools/draw.py、art_list.json | 用本機 ComfyUI 重畫圖片（用法見檔頭）。換圖後把 img.js 的 `V` 加 1 |
 | loader/ | 載入器與版面規則 |
 
 ## AI 事件（```wg 區塊，protocol wg/v1）
 buy、sell（name, n, price＝這一項總價）、earn、pay（coins:{"銅幣":3}, why）、item、use、trash、untrash（name, n）、time（add）、go（place）、stat（key:"fame", n:±1, why）、npc、scene、rel、nstat、quest、lore、hurt、rumor（id 1–8，玩家看不到）、letter
 
 ## 測試
-node test/engine.test.js ; node test/wg.test.js ; python3 -I test/host.py <repo 路徑>
+node test/engine.test.js ; node test/wg.test.js ; node test/img.test.js ; python3 -I test/host.py <repo 路徑>

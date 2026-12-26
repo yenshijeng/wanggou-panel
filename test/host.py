@@ -66,8 +66,19 @@ with sync_playwright() as p:
     pg.evaluate("() => { [...document.querySelectorAll('#chat .message-item')].slice(-2).forEach(x => x.remove()); }"); pg.wait_for_timeout(7000)
     ok('🛒 0 pt' in f.inner_text('#top') and '生鏽的劍' in f.inner_text('#items'), '回溯：點數退回、劍回來')
     f.evaluate('location.reload()'); pg.wait_for_timeout(6000); f = frame(pg, '#items .cell'); ok('生鏽的劍' in f.inner_text('#items'), '重新載入進度還在')
-    pg.evaluate("() => { [...document.querySelectorAll('#chat .message-item')].slice(1).forEach(x => x.remove()); }"); pg.wait_for_timeout(4000)
-    ok(f.is_visible('#cfName') and f.input_value('#cfName') == '濱田健一', '對話清空：回到登記表，資料幫忙填好')
+    pg.evaluate("() => { [...document.querySelectorAll('#chat .message-item')].slice(1).forEach(x => x.remove()); }"); pg.wait_for_timeout(5000)
+    ok(not f.is_visible('#modal') and '生鏽的劍' in f.inner_text('#items'), '只剩開場白時先不清，等歷史載完')
+    f.wait_for_selector('#wpNew', timeout=15000); f.click('#wpNew'); ok(f.is_visible('#cfName') and f.input_value('#cfName') == '濱田健一', '10 秒後詢問，選重新登記：回到登記表，資料幫忙填好')
+    f.evaluate("() => { document.querySelector('#modal').hidden = true; }"); f.click('[data-a="menu"]'); f.click('#mOld'); f.wait_for_selector('[data-old]'); f.click('[data-old="0"]'); pg.wait_for_timeout(800); ok('生鏽的劍' in f.inner_text('#items'), '找回先前的角色')
+    # 格式飄掉、沒附帳目
+    pg, f = start(b, 'conv-F'); reg(f); pg.wait_for_timeout(5500)
+    f.click('#npcAdd'); f.fill('#naName', '灰袍男子'); f.click('#naGo'); ok('灰袍男子' in f.inner_text('#npcs'), '補登人物')
+    f.click('#npcs summary'); f.click('[data-dead]'); f.click('#ngGo'); ok('已身亡' in f.text_content('#npcs'), '標記已故')
+    f.click('#meAvatar'); f.click('[data-pic="player_f"]'); ok('player_f' in f.evaluate("document.querySelector('#meAvatar img')?.src || WG.img.player({pic:'player_f'})"), '換頭像')
+    pg.evaluate("""() => { var c = document.querySelector('#chat'), u = [...c.querySelectorAll('.is-user')].pop().cloneNode(true), a = document.createElement('div'); a.className = 'message-item is-ai'; a.innerHTML = '<div class="message-bubble">你把劍放進收購窗口，系統顯示成交，98,000 pt 入帳。</div>'; (u.querySelector('.message-bubble') || u).textContent = '賣掉它'; c.appendChild(u); c.appendChild(a); }""")
+    pg.wait_for_timeout(9000); ok('98,000 pt 入帳' in f.inner_text('#stream'), '沒包標籤的正文照樣顯示')
+    f.fill('#input', '繼續走'); f.press('#input', 'Enter'); pg.wait_for_timeout(1500); s = pg.evaluate('SENT')[-1]
+    ok('沒有附 wg 區塊' in s and 'hc-btn' in s and '灰袍男子' in s, '下一則訊息提醒格式、請補帳目，並告知人物更正')
     # 封鎖儲存
     pg, f = start(b, 'conv-B', init="""if (window !== window.top) ['indexedDB','localStorage'].forEach(function (k) { Object.defineProperty(window, k, { get: function () { throw new DOMException('blocked', 'SecurityError'); } }); });""")
     reg(f); pg.wait_for_timeout(3500); f.evaluate('location.reload()'); f = frame(pg, '#items .cell'); ok('生鏽的劍' in f.inner_text('#items'), '瀏覽器封鎖儲存：從頁面備份讀回')
