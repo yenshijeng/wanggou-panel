@@ -1,0 +1,1005 @@
+/* 畫面流程：三欄、劇情串流、開局表單、物品與垃圾桶、手動修改、與載入器通訊（分支自 sim-panel） */
+(function () {
+  var E = WG.engine, ST = WG.store, PK = WG.pack;
+  var DEMO = window.parent === window || /[?&]demo=1/.test(location.search);
+  var MODE = 'all';
+  var TAIL = '\n（以上是面板狀態，以此為準；時空列的天數、時段、地點從這裡接續。這回合只要有買賣、收支、得失物品、時間經過、換地點、風聲變化、人物進出，就要在按鈕之後輸出 wg 區塊；加減都由面板算，正文不要自己報餘額。）';
+  var S = null, conv = '', userCnt = 0, busy = false, hist = [], itemTab = '', turn = 0, recent = {}, curRun = ''; var curRv = 0;
+  var $ = function (id) { return document.getElementById(id); };
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function num(v, d) { v = Number(v); return isFinite(v) ? v : (d || 0); }
+
+  /* ---------- 通訊 ---------- */
+  function post(m) { if (DEMO) return demoHandle(m); try { parent.postMessage(Object.assign({ lt: 1 }, m), '*'); } catch (e) {} }
+  window.addEventListener('message', function (e) {
+    var d = e.data; if (!d || d.lt !== 1) return;
+    if (d.t === 'hist') { hist = d.items || []; renderStream(); setBusy(!!d.busy); if (!d.busy) stPlace(); }
+    else if (d.t === 'busy') setBusy(!!d.on);
+    else if (typeof d.t === 'string' && d.t.indexOf('model:') === 0 && window.LTModelUI) { LTModelUI.handle(d); cfModelTxt(); }
+    else if (d.t === 'conv') { curRv = d.rv | 0; onConv(d.id || '', d.u | 0, d.run || '', d.bak || '', d.role || '', d.cloud || ''); }
+    else if (d.t === 'events') onEvents(d);
+    else if (d.t === 'tl') { if (S && d.conv === rawConv) RW.timeline(d); }
+    else if (d.t === 'consumed') onConsumed(d.lore || []);
+    else if (d.t === 'fillres') { if (d.s && d.s.indexOf('已送出') < 0) toast(d.s); }
+  });
+
+  /* 頂欄與開局表單的「AI 模型」按鈕（共用模組 js/lt-model-ui.js，宿主端 loader/lt-model.js，正本在 xiuxian-panel） */
+  if (window.LTModelUI && !DEMO) LTModelUI.init({ post: post, mount: document.querySelector('.t-tools'), before: document.querySelector('.t-tools [data-a="menu"]'), toast: function (t) { toast(t); }, busy: function () { return busy; }, recommend: [
+    { family: 'Claude Sonnet 4.5', line: '凌波', note: '大模型首選：世界設計、人物與記帳最穩，無限卡可用' },
+    { family: 'Gemini 3.8 Flash', line: '曙光', note: '點數較低的大模型' },
+    { family: 'DeepSeek V4 Pro', line: '凌波', note: '平價推薦：世界設計與開局穩定，無限卡可用' },
+    { family: 'DeepSeek V4 Flash', line: '凌波', note: '最省點數，長時間遊玩首選，無限卡可用' },
+    { family: 'DeepSeek V4.1 Flash', line: '凌波', note: '省點數，正文偏短' }
+  ] });
+  function cfModelTxt() { var b = document.getElementById('cfModel'); if (b && window.LTModelUI) b.textContent = '🤖 ' + (LTModelUI.current() || '選擇模型'); }
+
+  /* 回溯／重說／改寫（共用模組 LTRewind，正本在 xiuxian-panel）：最近 10 回合的快照，平台刪掉或換掉訊息時把數值退回去 */
+  var RW = window.LTRewind;
+  RW.init({ get: function () { return S; }, set: function (s) {
+      S = E.migrate(s); save(); render(); arm(); post({ t: 'brief', data: E.brief(S), conv: conv });
+      closeModal(); checkEnd();
+    }, store: ST, key: function () { return 'rw:' + (conv || 'none'); },
+    keep: ['ver', 'conv', 'created', 'runSig', 'runV', 'uSeen', 'opt', 'seq', 'role', 'mode'], toast: function (m) { toast(m); }, max: 10 });
+
+  /* ---------- 存檔 ---------- */
+  /* 存檔不能跨卡讀取（2026-12-11 作者定案）：存檔碼、沿用最近的角色、LunaTalk 頁面備份都要是同一張卡的。
+     有 role 就比 role；沒有 role 的舊存檔比 mode；連 mode 都沒有的更舊存檔，帶成人數值的不能進全年齡卡。回傳空字串＝可以用 */
+  function otherCard(s) {
+    if (!s) return '';
+    if (s.role && curRole && s.role !== curRole) return 'role';
+    if (s.mode && s.mode !== MODE) return 'mode';
+    if (!s.mode && MODE === 'all' && s.adult) return 'mode';
+    return '';
+  }
+  var OTHER_MSG = '這是另一張卡的存檔，不能匯入';
+  function key() { return 'conv:' + (conv || 'none'); }
+  function save() {
+    if (!S) return;
+    if (curRole && !S.role) S.role = curRole;
+    if (!S.mode) S.mode = MODE;
+    if (curRv && S.runSig === curRun) S.runV = curRv;
+    S.savedAt = Date.now();   /* 最後存檔時間：雲端衝突時比較新舊用 */
+    ST.set(key(), S); ST.set('last.' + MODE, { conv: conv, mode: MODE, role: curRole || S.role || '', name: S.player.name, world: S.pack.name, at: Date.now() });
+    arm();
+    post({ t: 'brief', data: E.brief(S), conv: conv });
+    bak();
+    if (WG.img) WG.img.sync(S);
+    cloudSoon();
+  }
+  /* 備份到 LunaTalk 頁面（載入器那邊的 localStorage）：瀏覽器封鎖第三方儲存時，重新整理後還能讀回。圖片不備份，讀回後重畫 */
+  var bakT = 0;
+  function bak() {
+    clearTimeout(bakT);
+    bakT = setTimeout(function () { if (!S || !conv) return; try { post({ t: 'bak', conv: conv, code: ST.exportCode(S) }); } catch (e) {} }, 800);
+  }
+  var noStoreWarned = false;
+  ST.probe().then(function (ok) {
+    if (ok || noStoreWarned) return; noStoreWarned = true;
+    setTimeout(function () { toast('瀏覽器封鎖了面板儲存，存檔改備份在 LunaTalk 頁面；重要進度請另外匯出存檔碼'); }, 1500);
+  });
+  /* 剪影：生圖還沒好或失敗時用 */
+  function sil(sex) {
+    var c = sex === '女' ? '#b07a8f' : sex === '男' ? '#6f8fb0' : '#8a8f98';
+    var svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="#212930"/><circle cx="32" cy="24" r="12" fill="' + c + '"/><path d="M10 64c2-16 12-24 22-24s20 8 22 24z" fill="' + c + '"/></svg>';
+    return 'data:image/svg+xml,' + encodeURIComponent(svg);
+  }
+  function pic(src, alt, cls) {
+    return '<span class="' + cls + '">' + esc(String(alt || '？').slice(0, 1)) +
+      (src ? '<img src="' + esc(src) + '" alt="" loading="lazy" onerror="this.remove()">' : '') + '</span>';
+  }
+  function arm() {
+    if (!S || S.phase !== 'play') { post({ t: 'arm', off: true }); return; }
+    var pool = E.pool(S).filter(function (p) { return !(recent[p.k] && turn - recent[p.k] < 3); });
+    post({ t: 'arm', obj: E.compact(S), tail: TAIL, pool: pool, lk: [], mx: 6 });
+  }
+  /* 一次性的提示（更正、未成交、王命次數）跟著這則訊息送出後就清掉 */
+  function onConsumed(keys) { turn++; keys.forEach(function (k) { recent[k] = turn; }); if (S && E.consumed(S)) save(); else arm(); }
+
+  /* run：同一個對話「重新開始」後，開場白前一則訊息的雜湊 */
+  var rawConv = '', curRole = '';
+  function onConv(id, u, run, bakCode, role, hostCode) {
+    var same = !!S && id === rawConv, mine = S;
+    cloudHost(hostCode);
+    if (id !== rawConv || (role || '') !== curRole) cloudSwitch();
+    rawConv = id; conv = id; curRole = role || ''; userCnt = u; curRun = run || '';
+    loadConv(u, bakCode, same, mine, false);
+  }
+  function loadConv(u, bakCode, same, mine, alt) {
+    ST.get(key()).then(function (s) {
+      /* 儲存空間讀不到，但面板手上就是這個對話的角色：照用，不要清掉 */
+      if (!s && same && S === mine) { s = JSON.parse(JSON.stringify(S)); ST.set(key(), s); }
+      /* 再不行就用 LunaTalk 頁面裡的備份 */
+      if (!s && bakCode) { try { var b = ST.importCode(bakCode); if (b && b.player && b.pack && !otherCard(b)) { s = b; ST.set(key(), s); toast('已從備份讀回：' + b.player.name); } } catch (e) {} }
+      /* 讀到的是另一張卡的存檔（模式或卡片不同）：對話編號被平台給錯了（手機版常見）。不載入、也不能蓋掉它，這個對話改用分開的存檔位置 */
+      if (s && !alt && ((s.mode && s.mode !== MODE) || (s.role && curRole && s.role !== curRole))) {
+        conv = rawConv + '@' + (curRole || MODE);
+        return loadConv(u, '', false, mine, true);
+      }
+      /* run 的算法在載入器改過（手機版原本讀不到開場白、電腦與手機算出來不同）。兩邊算法版本不同時不能拿來比，
+         否則更新後會把玩家目前的角色當成舊的收走：只把編號換成新的。真的重新開始時 u 是 0，由下面的檢查處理 */
+      if (s && curRun && s.runSig !== undefined && (s.runV | 0) !== curRv) { if (curRv > (s.runV | 0)) { s.runSig = curRun; s.runV = curRv; ST.set(key(), s); } }
+      else if (s && curRun && s.runSig !== undefined && s.runSig !== curRun) {
+        ST.set(key() + '~old~' + (s.runSig || '0'), s);
+        s = null; ST.del(key()); RW.load().then(function () { RW.clear(); });
+        toast('偵測到這個對話重新開始，舊角色已備份');
+      }
+      /* 平台的「刪除」是清空整段對話、對話編號不變：畫面只剩開場白，存檔卻已經開局過 → 當成重新開始，舊角色備份起來 */
+      if (s && u === 0 && (s.uSeen === undefined ? s.phase === 'play' : s.uSeen > 0)) {
+        ST.set(key() + '~old~' + Date.now(), s); ST.del(key()); clearTimeout(bakT); post({ t: 'bak', conv: conv, code: '' }); post({ t: 'brief', data: null, conv: conv });
+        cf = s.form || cf; s = null; RW.load().then(function () { RW.clear(); }); toast('這個對話被清空重來了，舊角色已備份');
+      }
+      if (s && u > (s.uSeen | 0)) { s.uSeen = u; ST.set(key(), s); }
+      if (s && s.runSig === undefined) { s.runSig = curRun; ST.set(key(), s); }
+      RW.load();
+      /* 換到有存檔的對話：上一個對話留下的視窗（例如登記表）要關掉 */
+      if (s && !same) closeModal();
+      if (s) { S = E.migrate(s); WG.img.retryFailed(S); render(); arm(); post({ t: 'brief', data: E.brief(S), conv: conv }); WG.img.sync(S); resume(); cloudCheck(); return; }
+      S = null; render(); arm();
+      if (u === 0) openCreate(); else openNoSave();
+    });
+  }
+  function resume() { if (S) checkEnd(); }
+
+  function parseBlock(text) { return WG.parseBlock(text); }
+  function onEvents(d) {
+    /* AI 還在打字時不讀：半截的區塊會被修復成「完整」的，打完又再套用一次 */
+    if (!S || busy) { post({ t: 'ingested', id: d.id, status: 'later' }); return; }
+    var j = parseBlock(d.text);
+    if (!j) { post({ t: 'ingested', id: d.id, status: 'ok' }); toast('⚠ 這回合的帳目格式壞了，沒有記到；可以重說一次，或按「✏ 修改」補上'); return; }
+    /* 已經套用過的回覆不重套（換裝置、雲端載入、重新整理後載入器沒記到時） */
+    if ((S.evd || []).indexOf(d.id) >= 0 || (d.alt && (S.evd || []).indexOf(d.alt) >= 0)) { post({ t: 'ingested', id: d.id, status: 'ok' }); return; }
+    /* 更早回合的回覆換了指紋又被送來（換模板、重畫），後面的回合都已套用過：只記下、不重套 */
+    if (RW.beforeEvents({ id: d.id, pu: d.pu }) === 'stale') { S.evd = (S.evd || []).concat(d.id).slice(-40); save(); post({ t: 'ingested', id: d.id, status: 'ok' }); return; }
+    var r = E.apply(S, j.events);
+    S.evd = (S.evd || []).concat(d.id).slice(-40);
+    S.turns = (S.turns | 0) + 1;   /* 這份存檔套用過幾回合（雲端衝突時比較進度用；回溯會跟著退回） */
+    save(); render();
+    post({ t: 'ingested', id: d.id, status: 'ok', msg: r.msg });
+    if (r.msg) toast(r.msg);
+    checkEnd();
+  }
+
+  /* ---------- 送出 ---------- */
+  function sendText(t) {
+    t = String(t || '').trim(); if (!t || busy) return;
+    if (!S) { openCreate(); return; }
+    if (S.dead) { checkEnd(); return; }
+    post({ t: 'fill', text: t, send: true, keep: true });
+    $('input').value = '';
+  }
+  $('sendBtn').onclick = function () { sendText($('input').value); };
+  $('input').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendText(this.value); }
+  });
+  function draft(t, back) {
+    var i = $('input'); $('app').dataset.m = 'mid'; [].forEach.call($('mtabs').children, function (x) { x.classList.toggle('on', x.dataset.m === 'mid'); });
+    i.value = t; i.focus(); i.setSelectionRange(t.length - (back || 0), t.length - (back || 0));
+  }
+  document.querySelector('.quick').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-q]'); if (!b) return;
+    if (!S) { openCreate(); return; }
+    var q = b.dataset.q, who = S.scene[0];
+    if (q === 'shop') draft('我打開香格里拉，搜尋「」。', 2);
+    else if (q === 'sell') { itemTab = ''; $('app').dataset.m = 'right'; [].forEach.call($('mtabs').children, function (x) { x.classList.toggle('on', x.dataset.m === 'right'); }); toast(S.items.length ? '點一下物品，選「放進收購窗口」' : '物品箱是空的，先找點能賣的東西'); }
+    else if (q === 'talk') draft(who ? '我向' + who + '搭話：「」' : '我找附近的人搭話：「」', 1);
+    else if (q === 'look') draft('我停下來，仔細觀察四周。');
+    else if (q === 'rest') draft('我找個安全的地方休息一陣子。');
+  });
+
+  function setBusy(v) {
+    var was = busy; busy = v; $('busy').hidden = !v; $('sendBtn').disabled = v;
+    if (v && !setBusy.t0) setBusy.t0 = Date.now();
+    if (!v) setBusy.t0 = 0;
+    if (was !== v) renderStream();
+  }
+  setInterval(function () {
+    if (!busy || !setBusy.t0) return;
+    var s = Math.floor((Date.now() - setBusy.t0) / 1000);
+    $('busyT').textContent = (s < 20 ? 'AI 回覆中… ' : s < 60 ? '回應較慢，仍在等待… ' : '等很久了，可能卡住（可重新整理確認）… ') + s + ' 秒';
+  }, 1000);
+
+  /* 天數、時段、地點、天氣以正文的時空列為準（AI 常漏送 time、go 事件） */
+  function stPlace() {
+    if (!S || S.phase !== 'play' || S.dead) return;
+    var last = null;
+    for (var i = hist.length - 1; i >= 0; i--) if (hist[i].r === 'a') { last = hist[i]; break; }
+    var st = last && (last.b || []).filter(function (b) { return b.k === 'st'; })[0];
+    if (!st || st.t === S.lastSt) return;
+    S.lastSt = st.t; if (!E.syncSt(S, st.t)) return;
+    save(); render(); post({ t: 'brief', data: E.brief(S), conv: conv }); arm();
+  }
+
+  /* ---------- 劇情串流 ---------- */
+  function npcOf(name) {
+    if (!S || !name) return null;
+    if (S.npcs[name]) return S.npcs[name];
+    var k, first, hit = null;
+    for (k in S.npcs) {
+      first = k.split(/[·・．.\s]/)[0];
+      if (first === name || (name.length >= 2 && k.indexOf(name) >= 0) || (first.length >= 2 && name.indexOf(first) >= 0)) {
+        if (hit) return null; hit = S.npcs[k];
+      }
+    }
+    return hit;
+  }
+  function npcSrc(name) { var n = npcOf(name); return n ? (WG.img.src(name) || sil(n.sex)) : ''; }
+  function face(name) { return pic(npcSrc(name), name, 'fa'); }
+  var CJK = '[㐀-鿿　-〿＀-￯]';
+  var FW = { ',': '，', '?': '？', '!': '！', ':': '：', ';': '；' };
+  function fw(s) {
+    return String(s).replace(new RegExp('(' + CJK + ')\\s*([,?!:;])|([,?!:;])\\s*(?=' + CJK + ')', 'g'), function (m, a, p1, p2) { return a ? a + FW[p1] : FW[p2]; });
+  }
+  function renderBlocks(bl) {
+    var h = '', btns = '';
+    bl = bl.map(function (b) { var c = {}; for (var k in b) c[k] = (k === 't' || k === 'h') ? fw(b[k]) : b[k]; return c; });
+    bl.forEach(function (b) {
+      if (b.k === 'st') h += '<div class="st">' + esc(b.t) + '</div>';
+      else if (b.k === 'd') {
+        var m = /^【([^】]{1,12})】\s*([\s\S]*)$/.exec(b.t);
+        if (m) h += '<p class="d">' + face(m[1]) + '<span><span class="nm">' + esc(m[1]) + '</span>' + esc(m[2]) + '</span></p>';
+        else h += '<p>' + esc(b.t) + '</p>';
+      }
+      else if (b.k === 'btn') btns += '<button data-send="' + esc(b.s) + '">' + esc(b.t) + '</button>';
+      else if (b.k === 'col') h += '<details><summary>' + esc(b.h || '展開') + '</summary><div style="white-space:pre-wrap">' + esc(b.t) + '</div></details>';
+      else if (b.k === 'hr') h += '<hr>';
+      else h += '<p>' + esc(b.t).replace(/\n/g, '<br>') + '</p>';
+    });
+    if (btns) h += '<div class="btns">' + btns + '</div>';
+    return h;
+  }
+  function renderStream() {
+    var box = $('stream'), atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+    box.innerHTML = hist.map(function (it, i) {
+      if (it.r === 'u') {
+        var t = it.t;
+        if (/^【開局】/.test(t)) t = '【開局】（登記表已送出）';
+        return '<div class="msg u"><div class="ub">' + esc(t) + '</div></div>';
+      }
+      var last = i === hist.length - 1;
+      var bl = last ? it.b : (it.b || []).filter(function (b) { return b.k !== 'btn'; });
+      if (!bl || !bl.length) return '';
+      return '<div class="msg a">' + renderBlocks(bl) + '</div>';
+    }).join('') || '<p class="small" style="text-align:center;margin-top:40px">劇情會顯示在這裡。</p>';
+    /* 開局訊息沒送成功（輸入框被擋、AI 沒回）：給重送的按鈕 */
+    if (S && !busy && !(S.turns | 0) && !hist.some(function (x) { return x.r === 'u'; })) box.innerHTML += '<div class="btns"><button data-open="1">▶ 送出開局</button></div>';
+    if (atBottom || renderStream.first !== false) { box.scrollTop = box.scrollHeight; renderStream.first = false; }
+  }
+  $('stream').addEventListener('click', function (e) {
+    if (e.target.closest('[data-open]')) { sendOpen(); return; }
+    var b = e.target.closest('[data-send]'); if (b) sendText(b.dataset.send);
+  });
+
+  /* ---------- 三欄 ---------- */
+  function bar(v, d) { var p = d.max > d.min ? Math.round((v - d.min) / (d.max - d.min) * 100) : 0; return '<div class="bar"><i style="width:' + Math.max(0, Math.min(100, p)) + '%"></i></div>'; }
+  function yenOf() { return '約 ' + E.fmt(E.coinWealth(S) * 100) + ' 日圓'; }
+  function render() {
+    if (!S) {
+      ['tTime', 'tPlace', 'tHurt'].forEach(function (id) { $(id).textContent = '—'; });
+      ['tRes', 'meFame', 'mePurse', 'mePt', 'meKv', 'meSkills', 'scene', 'npcs', 'items', 'quests', 'itemTabs', 'itemFoot'].forEach(function (id) { $(id).innerHTML = ''; });
+      ['meSub', 'meLook', 'sceneCount', 'npcCount'].forEach(function (id) { $(id).textContent = ''; });
+      $('tHint').textContent = '尚未登記'; $('meName').textContent = '—';
+      $('meAvatar').innerHTML = '<span class="av-in">？</span>'; $('pendBox').hidden = true; $('skillBox').hidden = true;
+      return;
+    }
+    var p = S.player, pk = S.pack, hi = E.hurtIdx(S), fm = S.stats.fame | 0;
+    $('tTime').textContent = E.timeLabel(S);
+    $('tPlace').textContent = '📍 ' + (S.place || '未定');
+    $('tRes').innerHTML = '<span class="t-cell t-pt" data-tip="香格里拉餘額，1 pt＝1 日圓">🛒 ' + E.fmt(S.res.pt) + ' pt</span><span class="t-cell" data-tip="' + esc(purseText()) + '">👛 ' + yenOf() + '</span>';
+    $('tHurt').textContent = '❤ ' + (hi > 0 || S.dead ? S.hurt : '健康');
+    $('tHurt').classList.toggle('warn', hi > 0 || !!S.dead);
+    $('tHint').textContent = S.weather || '';
+    $('meAvatar').outerHTML = '<div class="avatar" id="meAvatar">' + pic(WG.img.src('玩家') || sil('男'), p.name, 'av-in') + '</div>';
+    $('meName').textContent = p.name;
+    $('meSub').textContent = [p.age ? p.age + '歲' : '', p.who].filter(Boolean).join('・');
+    $('mePt').innerHTML = '<div class="ptbox"><small>香格里拉餘額</small><b>' + E.fmt(S.res.pt) + '<small> pt</small></b></div>';
+    $('mePurse').innerHTML = WG.COINS.map(function (c) { var n = S.res[c.key] | 0; return '<div class="coin' + (n ? '' : ' no') + '" data-tip="1 枚約 ' + E.fmt(c.v * 100) + ' 日圓"><i class="ci ' + c.key + '"></i><span>' + c.name + '</span><b>' + E.fmt(n) + '</b></div>'; }).join('') + '<p class="small r">' + yenOf() + '</p>';
+    $('meFame').innerHTML = '<div class="stat"><span>' + esc(WG.FAME[fm]) + '</span><b class="' + (fm >= 3 ? 'red' : '') + '">' + fm + '<small> / 5</small></b></div><div class="steps fame' + (fm >= 3 ? ' hot' : '') + '">' + [1, 2, 3, 4, 5].map(function (i) { return '<i' + (i <= fm ? ' class="on"' : '') + ' title="' + i + '：' + WG.FAME[i] + '"></i>'; }).join('') + '</div>';
+    $('meKv').innerHTML = '<dt>身體</dt><dd' + (hi > 0 ? ' class="red"' : '') + '>' + esc(hi > 0 || S.dead ? S.hurt : '健康') + '</dd>';
+    $('skillBox').hidden = !p.skills.length;
+    $('meSkills').innerHTML = p.skills.map(function (k) { return '<li data-tip="' + esc(k.desc) + '">' + esc(k.name) + '</li>'; }).join('');
+    $('meLook').textContent = p.look || '（未描述）';
+
+    $('pendBox').hidden = !S.pending.length;
+    $('pending').innerHTML = S.pending.map(function (q, i) {
+      var e = q.e;
+      return '<li><b>' + esc(e.name) + '</b> <small>' + (q.kind === 'skill' ? esc(pk.skillName) : esc(e.cat || '')) + '</small><br><small>' + esc(e.desc || '') + '</small>' +
+        '<div class="pb"><button data-pend="' + i + '" data-ok="1">收下</button><button data-pend="' + i + '" data-ok="0">不收</button></div></li>';
+    }).join('');
+
+    var here = S.scene.filter(function (n) { return S.npcs[n]; });
+    $('sceneCount').textContent = here.length ? '（' + here.length + '/4）' : '';
+    $('scene').innerHTML = here.length ? here.map(npcCard).join('') : '<p class="small">獨自一人。</p>';
+    var others = Object.keys(S.npcs).filter(function (n) { return here.indexOf(n) < 0; })
+      .sort(function (a, b) { return (S.npcs[b].upd || 0) - (S.npcs[a].upd || 0); });
+    $('npcCount').textContent = others.length ? '（' + others.length + '）' : '';
+    $('npcs').innerHTML = others.length ? others.map(npcCard).join('') : '<p class="small">還沒有其他認識的人。</p>';
+
+    var trash = S.trash || [], TR = '🗑', tabs = ['全部'].concat(pk.itemCats, [TR]);
+    if (tabs.indexOf(itemTab) < 0) itemTab = '全部';
+    $('itemTabs').innerHTML = tabs.map(function (c) {
+      var n = c === TR ? trash.length : S.items.filter(function (i) { return c === '全部' || i.cat === c; }).length;
+      if (!n && c !== '全部' && c !== TR && c !== itemTab) return '';
+      return '<button data-tab="' + esc(c) + '"' + (c === itemTab ? ' class="on"' : '') + (c === TR ? ' title="垃圾桶"' : '') + '>' + esc(c) + (n ? ' ' + n : '') + '</button>';
+    }).join('');
+    var isT = itemTab === TR, src = isT ? trash : S.items, h = '';
+    src.forEach(function (i, x) { if (isT || itemTab === '全部' || i.cat === itemTab) h += '<button class="cell" data-it="' + (isT ? 't' : 'i') + x + '" data-tip="' + esc(i.name + (i.desc ? '：' + i.desc : '') + (i.from ? '（' + i.from + '）' : '')) + '"><b>' + esc(i.name) + '</b>' + (i.n > 1 ? '<i>×' + E.fmt(i.n) + '</i>' : '') + '</button>'; });
+    $('items').innerHTML = h || '<div class="none">' + (isT ? '垃圾桶是空的' : '空') + '</div>';
+    $('itemFoot').innerHTML = isT && trash.length ? '<p class="small">清空前都撿得回來。<button class="btn sm" id="trClr">清空垃圾桶</button></p>' : '';
+
+    var qs = S.quests.filter(function (q) { return !q.done; });
+    $('quests').innerHTML = qs.length ? qs.map(function (q) {
+      return '<li data-tip="' + esc(q.note || '') + '">' + esc(q.name) + ' <small>' + esc(q.stage || '') + '</small></li>';
+    }).join('') : '<li class="empty">目前沒有</li>';
+  }
+  function purseText() { return WG.COINS.map(function (c) { return c.name + ' ' + (S.res[c.key] | 0); }).join('、'); }
+  /* 點物品：儲值、拿出來用、丟掉；垃圾桶：撿回 */
+  $('items').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-it]'); if (!b || !S) return; $('tip').hidden = true;
+    var tr = b.dataset.it[0] === 't', x = +b.dataset.it.slice(1), it = (tr ? S.trash : S.items)[x]; if (!it) return;
+    var info = '<h3>' + esc(it.name) + (it.n > 1 ? ' <small>×' + E.fmt(it.n) + '</small>' : '') + '</h3><p>' + esc(it.desc || '沒有說明。') + '</p><p class="small">' + esc([it.cat, it.from ? '來源：' + it.from : ''].filter(Boolean).join('｜')) + '</p>';
+    if (tr) {
+      modal(info + '<div class="nav"><button class="btn" data-a="close">關閉</button><button class="btn pri" id="itBack">撿回物品箱</button></div>');
+      $('itBack').onclick = function () { E.trashRecover(S, x); save(); render(); closeModal(); toast('撿回' + it.name); };
+      return;
+    }
+    modal(info + (it.n > 1 ? '<div class="fld"><label>數量</label><input id="itN" type="number" min="1" max="' + it.n + '" value="1"></div>' : '') +
+      '<div class="nav itnav"><button class="btn pri" id="itSell">💰 放進收購窗口</button><button class="btn" id="itUse">拿出來用</button><button class="btn" id="itDrop">🗑 丟掉</button></div><p class="small">收購價由系統鑑定，你確認後才成交。</p>');
+    var q = function () { return $('itN') ? Math.max(1, Math.min(it.n, Math.round(num($('itN').value, 1)))) : 1; };
+    var nm = function () { var n = q(); return '「' + it.name + '」' + (n > 1 ? n + '個' : ''); };
+    $('itSell').onclick = function () { var t = '我把' + nm() + '放進收購窗口，先看看系統開價多少。'; closeModal(); draft(t); };
+    $('itUse').onclick = function () { var t = '我從物品箱拿出' + nm() + '，'; closeModal(); draft(t); };
+    $('itDrop').onclick = function () { E.trashItem(S, { name: it.name, n: q() }, []); save(); render(); closeModal(); toast('丟進垃圾桶，清空前撿得回來'); };
+  });
+  $('itemFoot').addEventListener('click', function (e) {
+    if (e.target.id !== 'trClr' || !S) return;
+    if (!confirm('清空垃圾桶？裡面的東西會永遠消失。')) return;
+    E.trashEmpty(S); E.log(S, '清空垃圾桶。'); save(); render();
+  });
+  var REL_C = ['#8a8f98', '#9fb3c8', '#6fbf9f', '#5aa6d9', '#e08ab0', '#d8b46a', '#d9645a'];
+  function relColor(rel) { var i = S.pack.rels.indexOf(rel); return REL_C[Math.max(0, i) % REL_C.length]; }
+  function npcCard(n) {
+    var v = S.npcs[n], c = relColor(v.rel), fv = (v.st && v.st.favor) | 0;
+    var stats = PK.allNpcStats(S.pack).map(function (d) { return '<span class="ns' + '' + '">' + esc(d.name) + ' ' + ((v.st && v.st[d.key]) | 0) + '</span>'; }).join('');
+    var src = WG.img.src(n);
+    return '<details class="npc" style="border-left-color:' + c + '"><summary>' + face(n) +
+      '<span class="nm"><b>' + esc(n) + '</b><small>' + esc([v.who, v.age ? v.age + '歲' : ''].filter(Boolean).join('・')) + '</small></span>' +
+      '<span class="fv" style="color:' + c + '">' + esc(v.rel || '陌生') + ' ' + fv + '</span></summary>' +
+      '<div class="bd">' + (src ? '<img class="npc-pic" src="' + esc(src) + '" data-zoom="' + esc(src) + '" alt="">' : '') +
+      '<div class="nss">' + stats + '</div>' + (v.aka && v.aka.length ? '<small>曾用名：' + esc(v.aka.join('、')) + '</small><br>' : '') +
+      esc(v.desc || '') + (v.where ? '<br>📍 ' + esc(v.where) : '') + (v.gone ? '<br>✝ ' + esc(v.gone) : '') +
+      '<div class="npc-acts"><button data-ren="' + esc(n) + '">改名／合併</button></div></div></details>';
+  }
+  /* 改名／合併：劇情裡取了名字、或 AI 用新名字另建了一筆時用；下回合告訴 AI */
+  function openRename(n) {
+    if (!S || !S.npcs[n]) return;
+    var others = Object.keys(S.npcs).filter(function (x) { return x !== n; });
+    modal('<h3>改名／合併：' + esc(n) + '</h3><p class="small">劇情裡這個人有了新名字時用。新名字如果已經在人物欄（AI 另外建了一筆），兩筆會合併成一筆：好感取比較高的，關係、外貌、描述以新名字那筆為準，缺的用舊的補。</p>' +
+      '<div class="fld"><label>新名字</label><input id="rnTo" maxlength="12" list="rnList" placeholder="例如：青篁"><datalist id="rnList">' + others.map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist></div>' +
+      '<p class="small" id="rnHint"></p><div class="nav"><button class="btn" data-a="close">取消</button><button class="btn pri" id="rnGo">確定</button></div>');
+    var clean = function () { return ($('rnTo').value || '').replace(/[\s【】「」]/g, '').slice(0, 12); };
+    $('rnTo').oninput = function () { var t = clean(); $('rnHint').textContent = t && t !== n && S.npcs[t] ? '「' + t + '」已經在人物欄，會把兩筆合併。' : ''; };
+    $('rnTo').focus();
+    $('rnGo').onclick = function () {
+      var to = clean();
+      if (!to || to === n) { toast('請輸入新名字'); return; }
+      if (to === S.player.name) { toast('不能用主角的名字'); return; }
+      var how = E.renameNpc(S, n, to); if (!how) return;
+      S.fix = (S.fix ? S.fix + '；' : '') + '玩家更正：「' + n + '」現在叫「' + to + '」' + (how === 'merge' ? '，兩者是同一人' : '') + '，之後一律用「' + to + '」稱呼並送事件';
+      save(); render(); closeModal(); toast(how === 'merge' ? '已把「' + n + '」併入 ' + to : n + ' 改名為 ' + to);
+    };
+  }
+  ['scene', 'npcs'].forEach(function (id) {
+    $(id).addEventListener('click', function (e) { var b = e.target.closest('[data-ren]'); if (b) openRename(b.dataset.ren); });
+  });
+  $('itemTabs').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-tab]'); if (b) { itemTab = b.dataset.tab; render(); }
+  });
+
+  /* ---------- 提示、浮層 ---------- */
+  var tip = $('tip');
+  document.addEventListener('mouseover', function (e) {
+    var t = e.target.closest('[data-tip]');
+    if (!t || !t.dataset.tip) { tip.hidden = true; return; }
+    tip.textContent = t.dataset.tip; tip.hidden = false;
+    var r = t.getBoundingClientRect(), x = Math.min(r.left, innerWidth - 300), y = r.bottom + 6;
+    if (y + 120 > innerHeight) y = r.top - tip.offsetHeight - 6;
+    tip.style.left = Math.max(6, x) + 'px'; tip.style.top = Math.max(6, y) + 'px';
+  });
+  function modal(html, lock) { $('mBody').innerHTML = html; $('modal').hidden = false; if (lock) $('modal').dataset.lock = '1'; else delete $('modal').dataset.lock; }
+  function closeModal() { $('modal').hidden = true; delete $('modal').dataset.lock; }
+  var toastT = 0;
+  function toast(s) { var t = $('toast'); t.textContent = s; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(function () { t.hidden = true; }, 3200); }
+
+  document.addEventListener('click', function (e) {
+    var z = e.target.closest('[data-zoom]');
+    if (z && z.dataset.zoom) { modal('<img src="' + esc(z.dataset.zoom) + '" alt="" style="width:100%;border-radius:8px">'); return; }
+    var a = e.target.closest('[data-a]'); if (!a) return;
+    var act = a.dataset.a;
+    if (act === 'close') { if (!$('modal').dataset.lock) closeModal(); }
+    else if (act === 'min') post({ t: 'min' });
+    else if (act === 'menu') openMenu();
+    else if (act === 'cloud') { if (cs.st === 'conflict') openConflict(); else openMenu(); }
+    else if (act === 'edit') openEdit();
+    else if (act === 'world') openWorldInfo();
+    else if (act === 'lore') modal('<h3>見聞</h3>' + (S && S.lore.length ? '<ul>' + S.lore.map(function (l) { return '<li><b>' + esc(l.name) + '</b>：' + esc(l.text) + '</li>'; }).join('') + '</ul>' : '<p>尚無。</p>'));
+    else if (act === 'log') modal('<h3>紀事</h3>' + (S ? '<ul>' + S.log.slice().reverse().map(function (l) { return '<li><small>' + esc(l.t) + '</small> ' + esc(l.s) + '</li>'; }).join('') + '</ul>' : '<p>尚無。</p>'));
+  });
+  $('modal').addEventListener('click', function (e) { if (e.target === this && !this.dataset.lock) closeModal(); });
+  $('mtabs').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-m]'); if (!b) return;
+    $('app').dataset.m = b.dataset.m;
+    [].forEach.call(this.children, function (x) { x.classList.toggle('on', x === b); });
+  });
+
+  function openWorldInfo() {
+    modal('<h3>說明</h3><h4>香格里拉</h4><p>日本的網購站，1 pt＝1 日圓。餘額只能靠「儲值」：把實物賣給系統換點數。<b>硬幣一律拒收</b>，要先用硬幣買當地的實物，再賣給系統。餘額不夠就買不成，不能賒帳。</p>' +
+      '<h4>硬幣</h4><table>' + WG.COINS.map(function (c) { return '<tr><th>' + c.name + '</th><td>約 ' + E.fmt(c.v * 100) + ' 日圓</td></tr>'; }).join('') + '</table>' +
+      '<h4>風聲</h4><table>' + WG.FAME.map(function (x, i) { return '<tr><th>' + i + '</th><td>' + x + '</td></tr>'; }).join('') + '</table><p class="small">公開使用明顯的現代物品、大量賣稀罕貨會上升；低調一陣子、找到靠山、搬家會下降。</p>' +
+      '<h4>記帳</h4><p>點數、硬幣、物品都由面板計算。AI 漏記或記錯時，按右上角「✏ 修改」。</p>');
+  }
+
+  /* ---------- 選單：匯出、匯入、重建 ---------- */
+  /* 存檔碼：壓縮格式；玩家立繪預設附上（縮成 192 寬小圖），玩家取消勾選就不帶，匯入後依同一個種子重畫 */
+  function expCode(cb, withPic, src) {
+    var S0 = src || S, c = S0.player && S0.player.img, d = c && c.data;
+    var done = function (pd) { var o = JSON.parse(JSON.stringify(S0)); o.mode = o.mode || MODE; if (!o.role && curRole) o.role = curRole; if (pd && o.player.img) o.player.img.pd = pd; ST.exportCodeZ(o).then(cb); };
+    if (!d || !withPic) return done('');
+    var im = new Image();
+    im.onload = function () {
+      try { var w = 192, h = Math.round(w * im.height / im.width), cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.getContext('2d').drawImage(im, 0, 0, w, h); done(cv.toDataURL('image/jpeg', 0.75)); }
+      catch (e) { done(''); }
+    };
+    im.onerror = function () { done(''); };
+    im.src = d;
+  }
+  function copyBox(ta) {
+    var v = ta.value; if (!v) return toast('還沒有存檔碼');
+    var ok = function () { toast('已複製存檔碼'); };
+    var old = function () {
+      try { ta.removeAttribute('readonly'); ta.focus(); ta.select(); ta.setSelectionRange(0, v.length); if (document.execCommand('copy')) ok(); else toast('無法自動複製，請長按文字框手動複製'); }
+      catch (e) { toast('無法自動複製，請長按文字框手動複製'); }
+    };
+    try { if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(v).then(ok, old); return; } } catch (e) {}
+    old();
+  }
+  function impFix(s) { var c = s.player && s.player.img; if (c && c.pd) { c.data = c.pd; delete c.pd; c.st = 'ok'; } if (!s.mode) s.mode = MODE; if (curRole) s.role = curRole; if (WG.img) WG.img.retryFailed(s); return s; }
+  function openMenu() {
+    modal('<h3>存檔與設定</h3>' +
+      '<p><button class="btn" id="mExp">匯出存檔碼</button> <button class="btn" id="mCopy">複製</button> <button class="btn" id="mImp">匯入存檔碼</button></p>' +
+      '<p><button class="btn sm" id="mDl">下載成檔案</button> <button class="btn sm" id="mUp">從檔案匯入</button><input type="file" id="mFile" accept=".txt,text/plain" hidden></p>' +
+      '<textarea id="mCode" rows="5" style="width:100%;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px" placeholder="存檔碼"></textarea>' +
+      '<p class="small">存檔跟著這個對話。換新對話時可以用匯入接續。存檔碼只能匯入同一張卡。</p>' +
+      '<div id="mCloud" class="cloud"></div>' +
+      '<p><button class="btn" id="mReset" style="border-color:var(--red);color:var(--red)">刪除這個對話的角色，重新登記</button></p>');
+    $('mExp').onclick = function () { if (!S) return toast('沒有角色'); expCode(function (code) { $('mCode').value = code; $('mCode').select(); toast('存檔碼已產生（' + code.length + ' 字），按「複製」帶走'); }, false); };
+    $('mCopy').onclick = function () { copyBox($('mCode')); };
+    var doImp = function (text) {
+      ST.importCodeZ(text).then(function (s) {
+        if (!s || !s.player || !s.pack) throw 0; applySave(s, '已匯入：');
+      }).catch(function () { toast('存檔碼無法讀取（請確認整段都有貼上）'); });
+    };
+    $('mImp').onclick = function () { doImp($('mCode').value); };
+    /* 手機複製長文字不方便：存檔碼也能存成 .txt 檔，再從檔案匯入 */
+    $('mDl').onclick = function () {
+      if (!S) return toast('沒有角色');
+      expCode(function (code) {
+        $('mCode').value = code;
+        try { var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([code], { type: 'text/plain' })); a.download = '異世界網購存檔_' + (S.player.name || '角色') + '_' + new Date().toISOString().slice(0, 10) + '.txt'; document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000); toast('已下載存檔檔'); }
+        catch (e) { toast('無法下載，請改用「複製」'); }
+      }, false);
+    };
+    $('mUp').onclick = function () { $('mFile').click(); };
+    $('mFile').onchange = function () { var f = this.files && this.files[0]; if (!f) return; var r = new FileReader(); r.onload = function () { $('mCode').value = String(r.result || '').trim(); doImp(r.result); }; r.readAsText(f); this.value = ''; };
+    $('mReset').onclick = function () {
+      if (!confirm('確定刪除這個對話的角色？')) return;
+      ST.del(key()); clearTimeout(bakT); post({ t: 'bak', conv: conv, code: '' }); S = null; RW.clear(); render(); arm(); post({ t: 'brief', data: null, conv: conv }); closeModal(); openCreate();
+    };
+    renderCloud();
+  }
+  /* 把讀到的存檔（存檔碼、沿用、雲端）套用到這個對話。另一張卡的一律拒絕 */
+  function applySave(s, msg) {
+    if (otherCard(s)) { toast(OTHER_MSG); return false; }
+    s = impFix(E.migrate(s)); s.conv = conv; s.runSig = curRun; s.uSeen = userCnt; S = s; RW.clear(); save(); render(); closeModal(); toast(msg + s.player.name); resume();
+    return true;
+  }
+
+  /* ---------- 雲端存檔（P1：手動上傳／下載／清單）---------- */
+  /* 同步碼一組通用所有卡；雲端紀錄依卡片 roleId 分開，伺服器只給同一張卡的（不能跨卡讀檔）。
+     這個對話在雲端的鍵＝conv:<平台對話編號>（不用 @ 分流後的本機鍵，換裝置時才對得上） */
+  var CL = window.LTCloud ? LTCloud.create({ game: 'wg', store: ST, role: function () { return curRole; } }) : null;
+  function ck() { return 'conv:' + rawConv; }
+  function cloudLabel(s) { return ((s.pack && s.pack.name) || '') + '・' + s.player.name + '・' + E.timeLabel(s); }
+  function when(t) { try { return new Date(t).toLocaleString('zh-TW', { hour12: false }); } catch (e) { return ''; } }
+  function copyText(v, okMsg) {
+    var ok = function () { toast(okMsg); };
+    var old = function () {
+      try { var ta = document.createElement('textarea'); ta.value = v; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); var r = document.execCommand('copy'); ta.remove(); if (r) ok(); else toast('無法自動複製，請手動抄下'); }
+      catch (e) { toast('無法自動複製，請手動抄下'); }
+    };
+    try { if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(v).then(ok, old); return; } } catch (e) {}
+    old();
+  }
+  function renderCloud() {
+    var box = $('mCloud'); if (!box) return;
+    if (!CL) { box.innerHTML = ''; return; }
+    CL.load().then(function (c) {
+      if (!$('mCloud')) return;
+      if (!c) {
+        box.innerHTML = '<h4>雲端存檔 <small>（測試中）</small></h4>' +
+          '<p class="small">開啟後會得到一組同步碼。換電腦或手機時，輸入同一組同步碼，就能讀回這張卡的進度。</p>' +
+          '<p><button class="btn" id="cOn">開啟雲端存檔</button></p>' +
+          '<p><input id="cIn" maxlength="24" placeholder="已經有同步碼？貼在這裡" style="width:14em"> <button class="btn sm" id="cSet">使用這組同步碼</button></p>';
+        $('cOn').onclick = function () {
+          var nc = LTCloud.genCode();
+          setCloud(nc).then(function () { renderCloud(); toast('已開啟。請把同步碼複製或抄下來，換裝置時要用'); cloudCheck(); });
+        };
+        $('cSet').onclick = function () {
+          var nc = LTCloud.norm($('cIn').value);
+          if (!nc) return toast('同步碼格式不對（16 個英數字）');
+          setCloud(nc).then(function () {
+            renderCloud();
+            CL.list().then(function (r) { toast(r.ok ? '已設定同步碼，這張卡在雲端有 ' + (r.body.items || []).length + ' 份存檔' : LTCloud.msg(r.err)); if (r.ok) cloudList(); cloudCheck(); });
+          });
+        };
+        return;
+      }
+      box.innerHTML = '<h4>雲端存檔 <small>（測試中）</small></h4>' +
+        '<p>同步碼：<b id="cCode" style="letter-spacing:1px">' + esc(LTCloud.fmt(c)) + '</b> <button class="btn sm" id="cCopy">複製</button><br><span class="small">同步碼像鑰匙，不要給別人。只能讀到這張卡的雲端存檔。</span></p>' +
+        '<p><label class="ck"><input type="checkbox" id="cAuto"' + (cloudAutoOn ? ' checked' : '') + '> 自動上傳（存檔後約 10 秒、離開頁面時）</label><span class="small" id="cSt">' + esc(cloudStText()) + '</span></p>' +
+        '<p><button class="btn" id="cUp">上傳這個對話</button> <button class="btn" id="cDown">從雲端載入這個對話</button> <button class="btn sm" id="cList">雲端清單</button></p>' +
+        '<div id="cListBox"></div>' +
+        '<p><button class="btn sm" id="cOff">在這台裝置移除同步碼</button></p>';
+      $('cCopy').onclick = function () { copyText(LTCloud.fmt(c), '已複製同步碼'); };
+      $('cAuto').onchange = function () { cloudAutoOn = this.checked; ST.set('cloud.auto', cloudAutoOn ? 1 : 0); updCloud(); if (cloudAutoOn) cloudSoon(true); else { clearTimeout(cs.t); cs.t = 0; if (cs.st === 'wait') cloudMark(''); } };
+      $('cUp').onclick = function () { cloudUp(); };
+      $('cDown').onclick = function () { cloudLoad(ck()); };
+      $('cList').onclick = cloudList;
+      $('cOff').onclick = function () {
+        if (!confirm('只會移除這台裝置記住的同步碼，雲端上的存檔還在。之後要用，再輸入同一組同步碼就好。確定移除？')) return;
+        setCloud('').then(function () { renderCloud(); toast('已移除這台裝置的同步碼'); });
+      };
+    });
+  }
+  var cloudBusy = false;
+  function cloudUp() {
+    if (!S) return toast('這個對話還沒有角色');
+    if (!rawConv) return toast('讀不到對話編號，不能上傳');
+    if (otherCard(S)) return toast(OTHER_MSG);
+    if (cloudBusy) return; cloudBusy = true;
+    var k = ck(), label = cloudLabel(S), sa = S.savedAt;
+    var put = function (code, base) {
+      return CL.put(k, { mode: MODE, base: base, label: label, uSeen: userCnt, data: code }).then(function (r) {
+        if (r.ok) { CL.setVer(k, r.body.ver); syncAt(k, curRole, sa); cs.sig = code; cs.sigKey = k; cs.remote = null; clearTimeout(cs.t); cs.t = 0; cloudMark('ok'); toast('已上傳到雲端：' + label); return; }
+        if (r.err === 'conflict') {
+          var rm = r.body && r.body.remote;
+          if (!rm) return put(code, 0);   /* 雲端那份已被刪掉：當新存檔 */
+          if (confirm('雲端已經有這個對話比較新的進度：\n' + (rm.label || '') + '（' + when(rm.updated) + '）\n\n要用這台裝置的進度覆蓋它嗎？')) return put(code, rm.ver);
+          toast('沒有上傳。可以先「從雲端載入這個對話」');
+          return;
+        }
+        toast(LTCloud.msg(r.err));
+      });
+    };
+    CL.ver(k).then(function (base) {
+      expCode(function (code) { put(code, base).then(function () { cloudBusy = false; }, function () { cloudBusy = false; }); }, true);
+    }, function () { cloudBusy = false; });
+  }
+  function cloudLoad(k, noAsk) {
+    if (cloudBusy) return; cloudBusy = true;
+    var done = function () { cloudBusy = false; };
+    CL.get(k).then(function (r) {
+      if (!r.ok) { toast(r.err === 'not_found' ? (k === ck() ? '雲端沒有這個對話的存檔' : '雲端沒有這份存檔') : LTCloud.msg(r.err)); return done(); }
+      var b = r.body;
+      if (b.mode && b.mode !== MODE) { toast(OTHER_MSG); return done(); }
+      ST.importCodeZ(b.data).then(function (s) {
+        if (!s || !s.player || !s.pack) throw 0;
+        if (otherCard(s)) { toast(OTHER_MSG); return done(); }
+        if (S && !noAsk && !confirm('要用雲端的進度取代目前面板裡的角色嗎？\n雲端：' + (b.label || s.player.name) + '（' + when(b.updated) + '）')) return done();
+        clearTimeout(cs.t); cs.t = 0;
+        if (k === ck()) CL.setVer(k, b.ver);
+        if (applySave(s, '已從雲端載入：') && k === ck()) { clearTimeout(cs.t); cs.t = 0; cs.pre = null; syncAt(k, curRole, S.savedAt); cs.remote = null; cloudMark('ok'); }   /* 剛載入的就是雲端那份，不用再傳回去 */
+        done();
+      }).catch(function () { toast('雲端存檔無法讀取'); done(); });
+    });
+  }
+  /* 雲端清單：box 預設是選單裡的 cListBox；pick＝挑一份接到這個對話（登記畫面、沒有角色時用，不顯示刪除） */
+  function cloudList(boxId, pick) {
+    boxId = typeof boxId === 'string' ? boxId : 'cListBox';
+    var box = $(boxId); if (!box) return;
+    box.innerHTML = '<p class="small">讀取中…</p>';
+    CL.list().then(function (r) {
+      if (!$(boxId)) return;
+      if (!r.ok) { box.innerHTML = '<p class="small">' + esc(LTCloud.msg(r.err)) + '</p>'; return; }
+      var it = r.body.items || [];
+      if (!it.length) { box.innerHTML = '<p class="small">這張卡在雲端還沒有存檔。</p>'; return; }
+      box.innerHTML = '<table class="cloudList">' + it.map(function (x, i) {
+        return '<tr><td>' + esc(x.label || x.key) + (x.key === ck() ? ' <small>（這個對話）</small>' : '') + '<br><small>' + esc(when(x.updated)) + '・' + Math.max(1, Math.round(x.size / 1024)) + ' KB</small></td>' +
+          '<td style="white-space:nowrap"><button class="btn sm' + (pick ? ' pri' : '') + '" data-cl="' + i + '">載入</button>' + (pick ? '' : ' <button class="btn sm" data-cd="' + i + '">刪除</button>') + '</td></tr>';
+      }).join('') + '</table><p class="small">「載入」會把那份進度接到這個對話。</p>';
+      box.onclick = function (e) {
+        var t = e.target, i;
+        if (t.dataset.cl !== undefined) cloudLoad(it[+t.dataset.cl].key, !!pick);
+        else if (t.dataset.cd !== undefined) {
+          i = +t.dataset.cd;
+          if (!confirm('刪除雲端存檔「' + (it[i].label || it[i].key) + '」？刪除後不能復原。')) return;
+          CL.del(it[i].key).then(function (d) { if (!d.ok) return toast(LTCloud.msg(d.err)); if (it[i].key === ck()) CL.setVer(ck(), 0); toast('已刪除雲端存檔'); cloudList(boxId, pick); });
+        }
+      };
+    });
+  }
+  /* ---------- 雲端存檔 P2：自動上傳、衝突、同步碼備份到 LunaTalk 頁面 ---------- */
+  var cs = { st: '', t: 0, sig: '', sigKey: '', remote: null, busy: false, msg: '', pre: null }, cloudAutoOn = true;
+  if (CL) ST.get('cloud.auto').then(function (v) { if (v === 0) cloudAutoOn = false; });
+  /* 同步碼寫進面板儲存，並請載入器另存一份在 LunaTalk 頁面（瀏覽器封鎖面板儲存時，重新整理還找得回來） */
+  function setCloud(c) { clearTimeout(cs.t); cs.t = 0; cs.pre = null; cs.sig = ''; cs.sigKey = ''; cs.remote = null; cs.st = ''; return CL.setCode(c).then(function () { post({ t: 'cloud', code: CL.code() }); updCloud(); }); }
+  /* 載入器每次通報對話時帶來頁面那份：面板沒有就用它；面板有、頁面沒有或不同，就把面板的寫過去 */
+  function cloudHost(h) {
+    if (!CL || DEMO) return;
+    CL.load().then(function (c) {
+      var hc = LTCloud.norm(h);
+      if (!c && hc) { CL.setCode(hc).then(updCloud); return; }
+      if (c && hc !== c) post({ t: 'cloud', code: c });
+      updCloud();
+    });
+  }
+  function cloudReady() { return !!(CL && CL.code() && rawConv && curRole && !DEMO && S && S.phase === 'play' && !otherCard(S)); }
+  function cloudStText() {
+    if (!CL || !CL.code()) return '';
+    return { '': cloudAutoOn ? '' : '（自動上傳已關閉）', wait: '有新進度，稍後上傳', up: '上傳中…', ok: '已同步', err: '上次上傳失敗：' + cs.msg + '（下次存檔會再試）', conflict: '雲端和這台的進度不一樣，自動上傳暫停（按頂欄雲朵選擇）' }[cs.st] || '';
+  }
+  function updCloud() {
+    var b = $('tCloud'); if (!b) return;
+    if (!CL || DEMO || !CL.code()) { b.hidden = true; return; }
+    b.hidden = false;
+    b.textContent = { wait: '☁ …', up: '☁ ↑', ok: '☁ ✓', err: '☁ ✕', conflict: '☁ ⚠' }[cs.st] || '☁';
+    b.title = '雲端存檔：' + (cloudStText() || (cloudAutoOn ? '自動上傳已開啟' : '自動上傳已關閉'));
+    b.classList.toggle('warn', cs.st === 'conflict' || cs.st === 'err');
+    var t = $('cSt'); if (t) t.textContent = cloudStText();
+  }
+  function cloudMark(st, msg) { cs.st = st; cs.msg = msg || ''; updCloud(); }
+  /* 存檔後排一次上傳（10 秒內的多次存檔合併成一次）。now＝馬上 */
+  function cloudSoon(now) {
+    if (!cloudAutoOn || !cloudReady() || cs.st === 'conflict') return;
+    clearTimeout(cs.t);
+    if (cs.st !== 'up') cloudMark('wait');
+    cs.t = setTimeout(function () { cloudAuto(); }, now ? 50 : (window.LT_CLOUD_DELAY || 10000));   /* LT_CLOUD_DELAY：測試用 */
+    if (!now) cloudPrep();
+  }
+  /* 這台上次和雲端同步時的存檔時間（依卡片、對話記）：重新整理後用來判斷有沒有還沒上傳的進度 */
+  function atKey(k, role) { return 'cloud.at.' + (role || curRole || '') + '.' + k; }
+  function syncAt(k, role, sa) { if (sa) ST.set(atKey(k, role), sa); }
+  /* 先把要上傳的內容準備好（壓縮、版本號）：離開頁面時來不及做這些，只能直接送。
+     keepalive 有 64KB 上限，附立繪太大就準備不附立繪的版本，之後正常上傳會再補 */
+  function cloudPrep() {
+    if (!cloudReady()) return;
+    var snap = S, sa = S.savedAt, k = ck(), role = curRole, label = cloudLabel(S), uc = userCnt;
+    var keep = function (code) {
+      CL.ver(k, role).then(function (base) {
+        if (S === snap && S.savedAt === sa && k === ck()) cs.pre = { k: k, role: role, label: label, uc: uc, sa: sa, code: code, base: base };
+      });
+    };
+    cs.pre = null;
+    expCode(function (code) { if (code.length < 58000) keep(code); else expCode(keep, false, snap); }, true, snap);
+  }
+  /* 上傳結果（自動上傳、離開頁面時送出共用） */
+  function cloudDone(r, k, role, code, sa) {
+    if (r.ok) { CL.setVer(k, r.body.ver, role); syncAt(k, role, sa); if (k === ck()) { cs.sig = code; cs.sigKey = k; cloudMark('ok'); } return; }
+    if (k !== ck()) return;
+    if (r.err === 'conflict') { cs.remote = r.body.remote; cloudMark('conflict'); return; }
+    cloudMark('err', LTCloud.msg(r.err));
+  }
+  /* 實際上傳。抓住當下的存檔、對話與卡片，換對話途中送出也不會寫錯位置 */
+  function cloudAuto(keep) {
+    clearTimeout(cs.t); cs.t = 0;
+    if (!cloudReady()) return;
+    if (cs.busy) { cs.t = setTimeout(function () { cloudAuto(); }, 3000); return; }
+    var snap = S, sa = S.savedAt, k = ck(), role = curRole, label = cloudLabel(S), uc = userCnt;
+    cs.busy = true; cs.pre = null; cloudMark('up');
+    var fin = function () { cs.busy = false; };
+    expCode(function (code) {
+      if (code === cs.sig && k === cs.sigKey) { fin(); if (k === ck()) cloudMark('ok'); return; }
+      CL.ver(k, role).then(function (base) {
+        var go = function (b0) { return CL.put(k, { mode: MODE, base: b0, label: label, uSeen: uc, data: code }, { role: role, keep: keep }); };
+        return go(base).then(function (r) {
+          if (!r.ok && r.err === 'conflict' && r.body && !r.body.remote) return go(0);   /* 雲端那份被刪了：當新存檔 */
+          return r;
+        });
+      }).then(function (r) {
+        fin();
+        cloudDone(r, k, role, code, sa);
+      }, function () { fin(); if (k === ck()) cloudMark('err', LTCloud.msg('net')); });
+    }, true, snap);
+  }
+  /* 換對話：上一個對話還有沒送的進度就先送，再清狀態 */
+  function cloudSwitch() {
+    if (cs.t && cs.st === 'wait' && cloudReady()) cloudAuto();
+    else clearTimeout(cs.t);
+    cs.t = 0; cs.sig = ''; cs.sigKey = ''; cs.remote = null; cs.st = ''; cs.pre = null; updCloud();
+  }
+  /* 讀到本機存檔後：雲端那份的版本和這台上次同步的不同（別的裝置玩過）→ 問要用哪一份 */
+  function cloudCheck() {
+    if (!CL || DEMO || !rawConv || !curRole) return;
+    CL.load().then(function (c) {
+      if (!c || !S || S.phase !== 'play') return;
+      var k = ck();
+      CL.list().then(function (r) {
+        if (!r.ok || k !== ck() || !S) return;
+        var x = (r.body.items || []).filter(function (i) { return i.key === k; })[0];
+        if (!x) { cloudMark(''); if (cloudAutoOn) cloudSoon(true); return; }
+        CL.ver(k).then(function (base) {
+          if (k !== ck()) return;
+          if (x.ver === base) {
+            /* 雲端沒被別台動過；這台若有還沒傳上去的進度（上次離開前沒送到），現在補傳 */
+            ST.get(atKey(k)).then(function (a) {
+              if (k !== ck() || !S) return;
+              if (cloudAutoOn && S.savedAt && (a || 0) < S.savedAt) cloudSoon(true); else cloudMark('ok');
+            });
+            return;
+          }
+          cs.remote = x; cloudMark('conflict');
+          if ($('modal').hidden || !$('modal').dataset.lock) openConflict();   /* 鎖住的視窗（登記表等）不打斷 */
+        });
+      });
+    });
+  }
+  /* 雲端與這台不同時的選擇視窗：抓回雲端那份，和這台並排比較（存檔時間、遊戲內時間、回合數），標出較新、進度較多的一份 */
+  function openConflict() {
+    var rm = cs.remote; if (!rm) return openMenu();
+    var k = ck();
+    modal('<h3>雲端和這台的進度不一樣</h3><p class="small">讀取雲端那份來比較…</p>');
+    CL.get(k).then(function (r) {
+      if (k !== ck()) return;
+      if (!r.ok) return conflictView(rm, null, null);
+      ST.importCodeZ(r.body.data).then(function (cl) { conflictView(rm, r.body, cl && cl.player && cl.pack ? cl : null); }, function () { conflictView(rm, r.body, null); });
+    });
+  }
+  function absMin(t) { return t ? (((t.y * 12 + t.m) * 31 + t.d) * 24 + t.hh) * 60 + t.mm : 0; }
+  function conflictView(rm, body, cl) {
+    if ($('modal').hidden) return;   /* 讀取途中玩家關掉了 */
+    var me = S, tag = function (on, txt) { return on ? ' <span class="cfTag">' + txt + '</span>' : ''; };
+    /* 較新：比最後存檔時間（雲端那份沒有就用上傳時間）；進度較多：比回合數，同回合再比遊戲內時間 */
+    var tMe = me && me.savedAt || 0, tCl = (cl && cl.savedAt) || (body && body.updated) || rm.updated || 0;
+    var newer = tMe && tCl ? (tMe > tCl ? 'me' : tCl > tMe ? 'cl' : '') : '';
+    /* 進度：比這份存檔套用過的回合數（uSeen 是對話的訊息數，打開對話就會更新，不能拿來比） */
+    var uMe = me && me.turns != null ? me.turns | 0 : -1, uCl = cl && cl.turns != null ? cl.turns | 0 : -1;
+    var gMe = me ? absMin(me.time) : 0, gCl = cl ? absMin(cl.time) : 0;
+    var more = uMe >= 0 && uCl >= 0 && uMe !== uCl ? (uMe > uCl ? 'me' : 'cl') : (cl && me && gMe !== gCl ? (gMe > gCl ? 'me' : 'cl') : '');
+    var row = function (h, a, b) { return '<tr><th>' + h + '</th><td>' + a + '</td><td>' + b + '</td></tr>'; };
+    var nm = function (x) { return x ? esc(x.player.name) + (x.pack && x.pack.name ? '<br><small>' + esc(x.pack.name) + '</small>' : '') : '—'; };
+    var tbl = '<table class="cfTbl"><tr><th></th><th>☁ 雲端' + tag(newer === 'cl', '較新') + tag(more === 'cl', '進度較多') + '</th><th>💻 這台' + tag(newer === 'me', '較新') + tag(more === 'me', '進度較多') + '</th></tr>' +
+      row('角色', nm(cl), nm(me)) +
+      row('最後存檔', esc(when(tCl)) + (cl && cl.savedAt ? '' : (tCl ? '<br><small>（上傳時間）</small>' : '')), tMe ? esc(when(tMe)) : '不明') +
+      row('遊戲內時間', cl ? esc(E.timeLabel(cl)) : esc(rm.label || '—'), me ? esc(E.timeLabel(me)) : '—') +
+      row('玩過的回合', uCl >= 0 ? uCl + ' 回合' : '—', uMe >= 0 ? uMe + ' 回合' : '—') +
+      row('地點', cl ? esc(cl.place || '未定') : '—', me ? esc(me.place || '未定') : '—') +
+      row('狀態', cl ? esc(cl.hurt || '') : '—', me ? esc(me.hurt || '') : '—') +
+      row('紀事', cl ? (cl.log || []).length + ' 條' : '—', me ? (me.log || []).length + ' 條' : '—') + '</table>';
+    var hint = newer ? (newer === 'cl' ? '雲端那份比較新（別的裝置後來又玩過）。' : '這台的比較新（雲端那份是比較早上傳的）。') : '分不出哪一份比較新，請看下面的內容決定。';
+    if (newer && more && newer !== more) hint += '不過<b>' + (more === 'cl' ? '雲端' : '這台') + '</b>那份玩得比較多，可能是另一份被回溯過，請確認。';
+    modal('<h3>雲端和這台的進度不一樣</h3><p>這個對話在別的裝置玩過。' + hint + '</p>' + tbl +
+      '<p><button class="btn' + (newer !== 'me' ? ' pri' : '') + '" id="cfCloud">用雲端的進度</button> <button class="btn' + (newer === 'me' ? ' pri' : '') + '" id="cfMine">用這台的進度（覆蓋雲端）</button></p>' +
+      '<p><button class="btn sm" id="cfLater">先不要決定</button> <span class="small">不決定的話，這個對話暫停自動上傳。沒選的那份不會留下。</span></p>');
+    var ver = body && body.ver || rm.ver;
+    $('cfCloud').onclick = function () { closeModal(); cloudLoad(ck(), true); };
+    $('cfMine').onclick = function () { var k = ck(); CL.setVer(k, ver).then(function () { cs.remote = null; cs.st = ''; closeModal(); cloudSoon(true); toast('會用這台的進度覆蓋雲端'); }); };
+    $('cfLater').onclick = closeModal;
+  }
+  /* 離開頁面、切到背景：有排著的上傳就立刻送 */
+  /* 頁面可能馬上被關掉：用事先準備好的內容直接送（keepalive），不再壓縮或讀版本號。沒準備好才退回一般流程 */
+  function cloudFlush() {
+    if (!(cs.t && cs.st === 'wait')) return;
+    var p = cs.pre;
+    if (!p || cs.busy || !S || p.sa !== S.savedAt || p.k !== ck() || !cloudReady()) { cloudAuto(true); return; }
+    clearTimeout(cs.t); cs.t = 0; cs.pre = null; cs.busy = true; cloudMark('up');
+    var go = function (b0) { return CL.put(p.k, { mode: MODE, base: b0, label: p.label, uSeen: p.uc, data: p.code }, { role: p.role, keep: true }); };
+    go(p.base).then(function (r) {
+      if (!r.ok && r.err === 'conflict' && r.body && !r.body.remote) return go(0);
+      return r;
+    }).then(function (r) { cs.busy = false; cloudDone(r, p.k, p.role, p.code, p.sa); },
+      function () { cs.busy = false; if (p.k === ck()) cloudMark('err', LTCloud.msg('net')); });
+  }
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') cloudFlush(); });
+  window.addEventListener('pagehide', cloudFlush);
+
+  /* 登記畫面、「這個對話還沒有角色」用：列出這張卡所有雲端存檔，挑一份接到這個對話（換裝置開新對話時用）。back＝返回原本的畫面 */
+  function openCloudPick(back) {
+    modal('<h3>從雲端載入</h3><div id="cPickBox" class="cloud"></div><p><button class="btn" id="cpBack">返回</button></p>', !!$('modal').dataset.lock);
+    $('cpBack').onclick = back;
+    CL.load().then(function (c) {
+      var box = $('cPickBox'); if (!box) return;
+      if (!c) {
+        box.innerHTML = '<p class="small">這台裝置還沒有同步碼。在原本的裝置打開 ☰ →「雲端存檔」複製同步碼，貼在這裡。</p>' +
+          '<p><input id="cIn" maxlength="24" placeholder="同步碼" style="width:14em"> <button class="btn sm" id="cSet">使用這組同步碼</button></p>';
+        $('cSet').onclick = function () {
+          var nc = LTCloud.norm($('cIn').value);
+          if (!nc) return toast('同步碼格式不對（16 個英數字）');
+          setCloud(nc).then(function () { openCloudPick(back); });
+        };
+        return;
+      }
+      box.innerHTML = '<div id="cPickList"></div>';
+      cloudList('cPickList', true);
+    });
+  }
+  function openNoSave() {
+    ST.get('last.' + MODE).then(function (last) {
+      if (last && last.role && curRole && last.role !== curRole) last = null; /* 另一張卡留下的，不提供沿用 */
+      modal('<h3>這個對話還沒有角色</h3><p>這是已經開始的對話，但面板裡沒有它的存檔。</p>' +
+        (last ? '<p><button class="btn pri" id="nsLast">沿用最近的角色：' + esc(last.name) + (last.world ? '（' + esc(last.world) + '）' : '') + '</button></p>' : '') +
+        '<p id="nsCloud"></p>' +
+        '<p><button class="btn" id="nsImp">匯入存檔碼</button> <button class="btn" id="nsNew">重新登記</button></p>');
+      /* 換裝置：這台有同步碼 → 查雲端有沒有這個對話的進度；沒有同步碼 → 提供輸入 */
+      if (CL && rawConv) CL.load().then(function (c) {
+        var p = $('nsCloud'); if (!p) return;
+        if (!c) { p.innerHTML = '<button class="btn" id="nsCode">從雲端載入（輸入同步碼）</button>'; $('nsCode').onclick = function () { openCloudPick(openNoSave); }; return; }
+        CL.list().then(function (r) {
+          var p2 = $('nsCloud'); if (!p2 || !r.ok) return;
+          var x = (r.body.items || []).filter(function (i) { return i.key === ck(); })[0];
+          if (x) { p2.innerHTML = '<button class="btn pri" id="nsCl">從雲端載入：' + esc(x.label || '這個對話') + '（' + esc(when(x.updated)) + '）</button>'; $('nsCl').onclick = function () { cloudLoad(ck()); }; }
+          else if ((r.body.items || []).length) { p2.innerHTML = '<button class="btn" id="nsCl">從雲端清單挑一份（' + r.body.items.length + ' 份）</button>'; $('nsCl').onclick = function () { openCloudPick(openNoSave); }; }
+        });
+      });
+      if (last) $('nsLast').onclick = function () {
+        ST.get('conv:' + last.conv).then(function (s) { if (!s) return toast('找不到最近的存檔'); applySave(s, '已沿用：'); });
+      };
+      $('nsImp').onclick = openMenu;
+      $('nsNew').onclick = openCreate;
+    });
+  }
+
+  /* ---------- 開局表單 ---------- */
+  var cf = null;
+  function openCreate() {
+    cf = cf || { name: '', age: 38, look: '', job: WG.JOBS[0].name, custom: '' };
+    modal('<div class="cc"><h3>📋 轉生登記</h3><p class="small">最後的記憶很普通：一個尋常的日子，一個在日本鄉下過日子的中年人。然後，什麼都沒有了。</p>' +
+      (CL && !DEMO ? '<p class="small">在別的裝置玩過、想接著玩？<button class="btn sm" id="cfCloud" type="button">從雲端載入</button></p>' : '') +
+      '<div class="row2"><div class="fld"><label>姓名</label><input id="cfName" maxlength="12" value="' + esc(cf.name) + '" placeholder="例：濱田健一"></div>' +
+      '<div class="fld"><label>年齡 <small>（35～49）</small></label><input id="cfAge" type="number" inputmode="numeric" min="35" max="49" value="' + esc(cf.age) + '"></div></div>' +
+      '<div class="fld"><label>外貌 <small>（一句話，可空）</small></label><input id="cfLook" maxlength="60" value="' + esc(cf.look) + '" placeholder="例：微胖、戴眼鏡、下巴有鬍渣"></div>' +
+      '<div class="fld"><label>轉生前的職業 <small>（決定你做什麼比較順手）</small></label><div class="jobs" id="cfJobs">' +
+      WG.JOBS.map(function (j) { return '<button type="button" data-job="' + j.name + '"' + (cf.job === j.name ? ' class="on"' : '') + '><b>' + j.name + '</b><span>◎ ' + j.good + '</span><span class="bad">△ ' + j.bad + '</span></button>'; }).join('') +
+      '<button type="button" data-job="自訂"' + (cf.job === '自訂' ? ' class="on"' : '') + '><b>自訂</b><span>自己寫，擅長與不擅長由 AI 依常識判斷</span></button></div>' +
+      '<input id="cfCustom" maxlength="40" value="' + esc(cf.custom) + '" placeholder="例：便利商店店長，二十年夜班"' + (cf.job === '自訂' ? '' : ' hidden') + '></div>' +
+      (window.LTModelUI && !DEMO ? '<div class="fld"><label>AI 模型 <small>（之後也能在頂欄換）</small></label><button class="btn sm" id="cfModel" type="button"></button></div>' : '') +
+      '<div class="nav"><button class="btn" data-a="min">回聊天</button><button class="btn pri" id="cfGo">確認，開始異世界生活</button></div></div>', true);
+    $('cfJobs').onclick = function (e) {
+      var b = e.target.closest('[data-job]'); if (!b) return; cf.job = b.dataset.job;
+      [].forEach.call(this.children, function (x) { x.classList.toggle('on', x === b); });
+      $('cfCustom').hidden = cf.job !== '自訂'; if (cf.job === '自訂') $('cfCustom').focus();
+    };
+    if ($('cfCloud')) $('cfCloud').onclick = function () { keepForm(); openCloudPick(openCreate); };
+    if ($('cfModel')) { cfModelTxt(); $('cfModel').onclick = function () { LTModelUI.open(); }; }
+    $('cfGo').onclick = function () {
+      keepForm();
+      if (busy) return toast('AI 還在回覆，等它回完再開始');
+      if (!cf.name) { $('cfName').focus(); return toast('請填姓名'); }
+      if (!(cf.age >= 35 && cf.age <= 49)) { $('cfAge').focus(); return toast('年齡要在 35～49 之間'); }
+      if (cf.job === '自訂' && !cf.custom) { $('cfCustom').focus(); return toast('請描述你的前職'); }
+      S = E.createWG({ name: cf.name, age: cf.age, look: cf.look, job: cf.job, custom: cf.custom, gender: '男', who: cf.job === '自訂' ? cf.custom : cf.job }, conv, MODE);
+      S.uSeen = userCnt; S.runSig = curRun; RW.clear();
+      closeModal(); save(); render(); renderStream(); sendOpen();
+    };
+  }
+  function keepForm() {
+    if (!$('cfName')) return;
+    cf.name = $('cfName').value.replace(/[\s【】「」｜|]+/g, ' ').trim(); cf.age = Math.round(num($('cfAge').value, 0));
+    cf.look = $('cfLook').value.trim(); cf.custom = $('cfCustom').value.trim();
+  }
+  function sendOpen() {
+    if (!S || busy) return;
+    var om = WG.openMsg(S); RW.sent(om, RW.snap());
+    post({ t: 'fill', text: om, send: true, keep: true });
+  }
+
+  /* ---------- 手動修改 ---------- */
+  function openEdit() {
+    if (!S || S.phase !== 'play') return toast('還沒登記角色');
+    var pk = S.pack;
+    var h = '<div class="cc ed"><h3>✏ 手動修改</h3><p class="small">AI 漏記或記錯時在這裡修正；改動會寫進紀事。</p>' +
+      '<div class="row2"><div class="fld"><label>地點</label><input id="edPlace" maxlength="30" value="' + esc(S.place) + '"></div>' +
+      '<div class="fld"><label>狀態</label><select id="edHurt">' + pk.hurt.map(function (x) { return '<option' + (x === S.hurt ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('') + '</select></div></div>' +
+      '<div class="grid2"><div><h4>資源</h4>' + pk.res.map(function (r) { return '<div class="er"><span class="en2">' + esc(r.name) + '</span><input class="ev" type="number" data-res="' + r.key + '" value="' + S.res[r.key] + '"></div>'; }).join('') + '</div>' +
+      '<div><h4>屬性</h4>' + pk.stats.map(function (d) {
+        return '<div class="er"><span class="en2">' + esc(d.name) + '</span>' + (d.kind === 'ladder' ? '<select data-stat="' + d.key + '">' + d.steps.map(function (st, i) { return '<option value="' + i + '"' + (i === (S.stats[d.key] | 0) ? ' selected' : '') + '>' + esc(st) + '</option>'; }).join('') + '</select>' :
+          '<input class="ev" type="number" data-stat="' + d.key + '" value="' + S.stats[d.key] + '" min="' + d.min + '" max="' + d.max + '">') + '</div>';
+      }).join('') + '</div>' +
+      (pk.factions.length ? '<div><h4>聲望</h4>' + pk.factions.map(function (f) { return '<div class="er"><span class="en2">' + esc(f.name) + '</span><input class="ev" type="number" data-rep="' + f.key + '" value="' + (S.rep[f.key] | 0) + '"></div>'; }).join('') + '</div>' : '') + '</div>' +
+      '<h4>物品</h4><table class="et"><tr><th>名稱</th><th>分類</th><th>數量</th><th></th></tr>' + S.items.map(function (it, i) {
+        return '<tr><td>' + esc(it.name) + '</td><td><select data-icat="' + i + '">' + pk.itemCats.map(function (c) { return '<option' + (c === it.cat ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join('') + '</select></td><td><input type="number" min="0" data-in="' + i + '" value="' + it.n + '"></td><td><small>0＝刪除</small></td></tr>';
+      }).join('') + '<tr><td><input id="edNewItem" placeholder="新增物品" maxlength="20"></td><td><select id="edNewCat">' + pk.itemCats.map(function (c) { return '<option>' + esc(c) + '</option>'; }).join('') + '</select></td><td><input id="edNewN" type="number" min="1" value="1"></td><td></td></tr></table>' +
+      '<h4>人物</h4><table class="et"><tr><th>名字</th><th>在場</th><th>關係</th>' + PK.allNpcStats(pk).map(function (d) { return '<th>' + esc(d.name) + '</th>'; }).join('') + '<th>刪除</th></tr>' +
+      Object.keys(S.npcs).map(function (n) {
+        var v = S.npcs[n];
+        return '<tr data-npc="' + esc(n) + '"><td>' + esc(n) + '</td><td><input type="checkbox" class="nHere"' + (S.scene.indexOf(n) >= 0 ? ' checked' : '') + '></td><td><select class="nRel">' + pk.rels.map(function (r) { return '<option' + (r === v.rel ? ' selected' : '') + '>' + esc(r) + '</option>'; }).join('') + '</select></td>' +
+          PK.allNpcStats(pk).map(function (d) { return '<td><input type="number" class="nSt" data-k="' + d.key + '" min="' + d.min + '" max="' + d.max + '" value="' + ((v.st && v.st[d.key]) | 0) + '"></td>'; }).join('') +
+          '<td><input type="checkbox" class="nDel"></td></tr>';
+      }).join('') + '</table><p class="small">在場最多 4 位，多勾的會被忽略。</p>' +
+      (S.quests.length ? '<h4>任務</h4>' + S.quests.map(function (q, i) { return '<label class="ck"><input type="checkbox" data-qd="' + i + '"' + (q.done ? ' checked' : '') + '> ' + esc(q.name) + ' <small>（勾選＝已完成）</small></label>'; }).join('') : '') +
+      '<div class="nav"><button class="btn" data-a="close">取消</button><button class="btn pri" id="edSave">儲存修改</button></div></div>';
+    modal(h);
+    $('edSave').onclick = saveEdit;
+  }
+  function saveEdit() {
+    var pk = S.pack, ch = [], q = function (s) { return document.querySelectorAll('#mBody ' + s); };
+    var pl = $('edPlace').value.trim(); if (pl !== S.place) { ch.push('地點→' + pl); S.place = pl; }
+    var hu = $('edHurt').value; if (hu !== S.hurt) { ch.push('狀態→' + hu); S.hurt = hu; }
+    [].forEach.call(q('[data-res]'), function (el) { var k = el.dataset.res, v = Math.max(0, Math.round(num(el.value, S.res[k]))); if (v !== S.res[k]) { ch.push(pk.res.filter(function (r) { return r.key === k; })[0].name + '→' + v); S.res[k] = v; } });
+    [].forEach.call(q('[data-stat]'), function (el) {
+      var d = E.statDef(S, el.dataset.stat), v = num(el.value, S.stats[d.key]);
+      if (d.kind !== 'ladder') v = Math.max(d.min, Math.min(d.max, v)); else v = v | 0;
+      if (v !== S.stats[d.key]) { S.stats[d.key] = v; ch.push(d.name + '→' + E.statLabel(S, d)); }
+    });
+    [].forEach.call(q('[data-rep]'), function (el) { var k = el.dataset.rep, v = Math.round(num(el.value, 0)); if (v !== (S.rep[k] | 0)) { S.rep[k] = v; ch.push('聲望調整'); } });
+    [].forEach.call(q('[data-icat]'), function (el) { var it = S.items[+el.dataset.icat]; if (it && it.cat !== el.value) { it.cat = el.value; ch.push(it.name + '改分類'); } });
+    var del = [];
+    [].forEach.call(q('[data-in]'), function (el) { var i = +el.dataset.in, it = S.items[i], v = Math.max(0, Math.round(num(el.value, it.n))); if (v !== it.n) { ch.push(it.name + '×' + v); it.n = v; if (!v) del.push(i); } });
+    del.sort(function (a, b) { return b - a; }).forEach(function (i) { S.items.splice(i, 1); });
+    var ni = $('edNewItem').value.trim(); if (ni) { E.addItem(S, { name: ni, cat: $('edNewCat').value, n: num($('edNewN').value, 1), from: '手動加入' }, true); ch.push('加入' + ni); }
+    var scene = [];
+    [].forEach.call(q('[data-npc]'), function (tr) {
+      var n = tr.dataset.npc, v = S.npcs[n]; if (!v) return;
+      if (tr.querySelector('.nDel').checked) { delete S.npcs[n]; ch.push('刪除人物' + n); return; }
+      if (tr.querySelector('.nHere').checked) scene.push(n);
+      var r = tr.querySelector('.nRel').value; if (r !== v.rel) { v.rel = r; ch.push(n + '：' + r); }
+      [].forEach.call(tr.querySelectorAll('.nSt'), function (el) { var d = PK.allNpcStats(pk).filter(function (x) { return x.key === el.dataset.k; })[0], val = Math.max(d.min, Math.min(d.max, Math.round(num(el.value, 0)))); if (val !== (v.st[d.key] | 0)) { v.st[d.key] = val; ch.push(n + d.name + '→' + val); } });
+    });
+    scene = scene.slice(0, 4);
+    if (scene.join() !== S.scene.join()) { S.scene = scene; ch.push('在場人物調整'); }
+    [].forEach.call(q('[data-qd]'), function (el) { var x = S.quests[+el.dataset.qd]; if (x && x.done !== el.checked) { x.done = el.checked; ch.push('任務' + x.name + (x.done ? '完成' : '重開')); } });
+    if (S.dead && S.hurt !== '死亡') S.dead = false;
+    if (ch.length) E.log(S, '（手動修改）' + ch.slice(0, 6).join('、') + (ch.length > 6 ? '…' : ''));
+    closeModal(); save(); render(); toast(ch.length ? '已儲存 ' + ch.length + ' 項修改' : '沒有變動');
+  }
+
+  /* ---------- 待收下 ---------- */
+  $('pending').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-pend]'); if (!b || !S) return;
+    E.resolvePending(S, +b.dataset.pend, b.dataset.ok === '1'); save(); render();
+  });
+
+  /* ---------- 結局 ---------- */
+  function checkEnd() {
+    if (!S || !S.dead) return;
+    var d = S.dead;
+    modal('<div class="end"><h3>角色死亡</h3><p>' + esc(S.player.name) + '，死於' + esc(d.at) + (d.age ? '，享年 ' + d.age + ' 歲' : '') + '。<br>' + esc(d.why) + '</p>' +
+      '<p class="small">可以匯出存檔留念；如果覺得是 AI 判斷錯誤，可以用「手動修改」把狀態改回來。</p>' +
+      '<div class="nav"><button class="btn" id="endExp">匯出存檔</button><button class="btn" id="endCopy" hidden>複製</button><button class="btn" id="endFix">手動修改</button><button class="btn" data-a="min">回聊天</button><button class="btn pri" id="endNew">刪除角色，重新開始</button></div>' +
+      '<textarea id="endCode" rows="3" hidden style="width:100%;margin-top:8px;background:var(--bg);color:var(--ink);border:1px solid var(--line)"></textarea></div>', true);
+    $('endExp').onclick = function () { var t = $('endCode'); t.hidden = false; $('endCopy').hidden = false; expCode(function (code) { t.value = code; t.select(); }, true); };
+    $('endCopy').onclick = function () { copyBox($('endCode')); };
+    $('endFix').onclick = function () { closeModal(); S.hurt = S.pack.hurt[S.pack.hurt.length - 1]; S.dead = false; openEdit(); };
+    $('endNew').onclick = function () {
+      if (!confirm('刪除這個角色？建議另開新對話。')) return;
+      ST.del(key()); clearTimeout(bakT); post({ t: 'bak', conv: conv, code: '' }); S = null; RW.clear(); closeModal(); render(); arm(); post({ t: 'brief', data: null, conv: conv }); openCreate();
+    };
+  }
+
+  /* ---------- 展示模式（直接開網址時） ---------- */
+  var demoN = 0;
+  var DEMO_EV = [
+    [{ type: 'time', add: '1小時' }, { type: 'item', name: '生鏽的劍', cat: '貴重物', desc: '劍柄嵌著看不清的石頭', from: '騎士骸骨' }, { type: 'item', name: '帶鞘小刀', cat: '工具', from: '騎士骸骨' }],
+    [{ type: 'sell', name: '生鏽的劍', n: 1, price: 100000 }, { type: 'buy', name: '礦泉水', n: 6, price: 600, cat: '食品', desc: '500ml' }, { type: 'buy', name: '杯麵', n: 12, price: 2400, cat: '食品' }],
+    [{ type: 'go', place: '達利亞・市集邊緣' }, { type: 'npc', name: '瑟琳妲', who: '市集攤位管理員', age: 28, sex: '女', where: '達利亞市集', desc: '守時、愛算帳', rel: '相識' }, { type: 'scene', names: ['瑟琳妲'] }, { type: 'earn', coins: { 銀幣: 1, 銅幣: 8 }, why: '擺攤' }, { type: 'pay', coins: { 銅幣: 3 }, why: '住宿' }, { type: 'stat', key: 'fame', n: 1, why: '賣怪夾子的大叔' }, { type: 'quest', name: '辦好商業公會註冊', stage: '湊 1 枚銀幣' }],
+    [{ type: 'buy', name: '發電機', n: 1, price: 298000, cat: '工具' }]
+  ];
+  function demoHandle(m) {
+    if (m.t === 'fill' && m.send) {
+      hist.push({ r: 'u', t: m.text }); renderStream(); setBusy(true); onConsumed([]);
+      setTimeout(function () {
+        var k = demoN++, ev = k && DEMO_EV[k - 1], mk = k > 2;
+        hist.push({ r: 'a', b: [
+          { k: 'st', t: '異世界第' + (mk ? 2 : 1) + '天｜' + (mk ? '午後' : '上午') + '｜' + (mk ? '達利亞・市集邊緣' : '針葉林空地') + '｜晴' },
+          { k: 'p', t: '（展示模式：這裡會是 AI 的回覆。）陽光從倒下的巨樹撞出的空隙灑下來，針葉的味道很濃。' }
+        ].concat(mk ? [{ k: 'd', t: '【瑟琳妲】「攤位費先付，貨再擺。我不收『等賣完再說』。」' }] : [], [
+          { k: 'btn', s: '調查樹根下的騎士骸骨', t: '1. 調查骸骨' }, { k: 'btn', s: '打開香格里拉看看', t: '2. 試用香格里拉' }, { k: 'btn', s: '往有煙的方向走', t: '3. 找路' }]) });
+        setBusy(false); renderStream();
+        if (ev) onEvents({ id: 'demo' + k, text: JSON.stringify({ protocol: 'wg/v1', events: ev }) });
+        stPlace();
+      }, 500);
+    } else if (m.t === 'min') toast('展示模式：在 LunaTalk 裡會回到平台聊天');
+  }
+
+  render(); renderStream();
+  if (DEMO) { document.title += '（展示模式）'; onConv('demo', 0); }
+  else post({ t: 'hello' });
+})();

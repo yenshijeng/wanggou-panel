@@ -1,0 +1,21 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>假 LunaTalk 聊天頁</title>
+<style>body{font:14px sans-serif;margin:0}#chat{padding:10px;height:70vh;overflow:auto}.message-item{border:1px solid #ccc;margin:4px;padding:4px}.is-user{background:#eef}</style></head>
+<body><div id="chat"><div class="message-item is-ai"><div class="message-bubble"><p class="hc-p">你的轉生登記還沒有填。</p></div></div></div>
+<textarea class="uni-textarea-textarea"></textarea><button data-lt="send">送出</button>
+<script>
+var cbs={},bs=null,nrep=0;window.SENT=[];
+window.luna={beforeSend:function(f){bs=f},on:function(n,f){(cbs[n]=cbs[n]||[]).push(f)}};
+/* 假 AI：照順序回 */
+var REP=[
+ ['異世界第1天｜上午｜針葉林空地｜晴',[{type:'item',name:'生鏽的劍',cat:'貴重物',from:'騎士骸骨'},{type:'item',name:'帶鞘小刀',cat:'工具'}]],
+ ['異世界第1天｜午後｜針葉林空地｜晴',[{type:'sell',name:'生鏽的劍',n:1,price:100000},{type:'buy',name:'杯麵',n:12,price:2400,cat:'食品'},{type:'buy',name:'發電機',n:1,price:298000,cat:'工具'}]],
+ ['異世界第3天｜傍晚｜達利亞・市集邊緣｜小雨',[{type:'earn',coins:{'銀\u200b幣':1}},{type:'pay',coins:{'銅幣':3},why:'住宿'},{type:'stat',key:'fame',n:1},{type:'npc',name:'瑟琳妲',who:'攤位管理員',age:28,sex:'女'},{type:'scene',names:['瑟琳妲']}]]
+];
+document.querySelector('[data-lt="send"]').onclick=function(){
+  var ta=document.querySelector('textarea'),t=ta.value;if(!t)return;if(bs)t=bs(t);window.SENT.push(t);ta.value='';
+  var u=document.createElement('div');u.className='message-item is-user';u.innerHTML='<div class="message-bubble"></div>';u.firstChild.textContent=t;document.getElementById('chat').appendChild(u);
+  setTimeout(function(){var r=REP[nrep++]||[REP[2][0],[]],a=document.createElement('div');a.className='message-item is-ai';
+    a.innerHTML='<div class="message-bubble"><p class="hc-st">'+r[0]+'</p><p class="hc-p">針葉的味道很濃，這是第'+'一二三四五六'.charAt(nrep-1)+'段正文。</p><p class="hc-d">【瑟琳妲】「攤位費先付。」</p><hc-btn send="調查骸骨">1. 調查骸骨</hc-btn><div class="wg-ev" style="display:none"></div></div>';
+    a.querySelector('.wg-ev').textContent=JSON.stringify({protocol:'wg/v1',events:r[1]});document.getElementById('chat').appendChild(a);(cbs['message:done']||[]).forEach(function(f){f()});},700);
+};
+</script></body></html>
