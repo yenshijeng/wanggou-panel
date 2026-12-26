@@ -3,7 +3,7 @@
   var E = WG.engine, ST = WG.store, PK = WG.pack;
   var DEMO = window.parent === window || /[?&]demo=1/.test(location.search);
   var MODE = 'all';
-  var TAIL = '\n（以上是面板狀態，以此為準；時空列的天數、時段、地點從這裡接續。這回合只要有買賣、收支、得失物品、時間經過、換地點、風聲變化、人物進出、任務進展或完成，就要在正文之後、按鈕之前寫進 wg 區塊；達成設定所列的大事要照規定回報。加減都由面板算，正文不要自己報餘額。';   /* 結尾的「）」由 WG.lenTail 補上 */
+  var TAIL = '\n（以上是面板狀態，以此為準；時空列的天數、時段、地點從這裡接續。這回合只要有買賣、收支、得失物品、時間經過、換地點、風聲變化、人物進出、任務進展或完成，就要在正文之後、按鈕之前寫進 wg 區塊；達成設定所列的大事要照規定回報。加減和找零都由面板算：pay 只寫價格，不寫遞出的硬幣，也不寫找零；正文不要自己報餘額。';   /* 結尾的「）」由 WG.lenTail 補上 */
   var S = null, conv = '', userCnt = 0, busy = false, hist = [], itemTab = '', turn = 0, recent = {}, curRun = ''; var curRv = 0;
   var $ = function (id) { return document.getElementById(id); };
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -171,6 +171,7 @@
     if (Object.keys(S.npcs).length !== hadN.length) renderStream();   /* 新人物的頭像補進劇情 */
     post({ t: 'ingested', id: d.id, status: 'ok', msg: r.msg });
     if (r.msg) toast(r.msg);
+    clearTimeout(fmtT); fmtT = setTimeout(fmtCheck, 2500);   /* 事件比正文晚到時再檢查一次 */
     checkEnd();
   }
 
@@ -235,11 +236,25 @@
     if (!tg.s) miss.push('沒有 hc-st 時空列');
     /* 沒附 wg 區塊、正文卻像有收支或得失：請它補送（真的沒有就不必） */
     var ev = !tg.e && /成交|入帳|扣款|下單|付(了|給|出)|收下|找零|\d\s*pt|[銅銀金]幣|放進物品箱|收進物品箱/.test(txt);
-    if (!miss.length && !ev) return;
+    /* 付了大幣、正文寫到找錢，帳上卻沒有找零 */
+    var lu = hist.filter(function (h) { return h.r === 'u'; }).pop(), chg = S.chg && /找零|找錢|找你|找回|找給|找了|零錢/.test(txt + ((lu && lu.t) || ''));
+    /* 撿到、賣掉、買下卻沒登記：每套用一回合事件只查一次（事件還沒到就等下一次） */
+    var ms = [];
+    if (tg.e && S.evs && S.missN !== (S.turns | 0)) { S.missN = S.turns | 0; ms = WG.miss(S.evs, txt, lu && lu.t, S.items.map(function (i) { return i.name; })); }
+    if (!miss.length && !ev && !chg && !ms.length) return;
     S.fmtSig = sig; var a = [];
+    ms.forEach(function (m) {
+      a.push(m.k === 'get' ? '上回合寫到「' + m.msg + '」，但沒有登記入手；玩家真的拿到了，這回合的 wg 區塊先補 item（名稱、數量）'
+        : m.k === 'sold' ? '上回合賣貨有收錢（' + m.msg + '），但沒有扣掉賣出的物品；這回合的 wg 區塊先補 use（名稱照物品箱、賣出的數量），不要再寫一次 earn'
+        : '上回合付錢買了東西（' + m.msg + '），但沒有登記入手；東西還在手上的話，這回合的 wg 區塊先補 item，不要再寫一次 pay');
+    });
+    if (ms.length) a.push('其實沒有這回事、已經登記過、或當場用掉了，就不必補');
     if (miss.length) a.push('上回合的回覆沒有照輸出格式寫：' + miss.join('、') + '。這回合起恢復：正文一定要寫出來；時空列寫成 <p class="hc-st">…</p>，旁白寫成 <p class="hc-p">…</p>，對白寫成 <p class="hc-d">【名字】「台詞」</p>，最後輸出 3 顆 <hc-btn send="…">…</hc-btn>');
     if (ev) a.push('上回合的回覆沒有附 wg 區塊，面板什麼都沒記到；上回合如果真的有買賣、收支或得失物品，這回合的 wg 區塊先補送那些事件，再寫這回合的；沒有就不必補');
+    if (chg) a.push('上回合帳上記了支出 ' + S.chg + '，沒有記找零；若實際價格比較低，這回合的 wg 區塊先補一筆 earn（why 寫「找零」）把差額還給玩家；價格剛好就不必補');
     addFix(a.join('；')); save();
+    if (chg) toast('AI 可能漏記找零（付了 ' + S.chg + '），下一則會請它補；也可以按「✏ 修改」');
+    if (ms.length) toast({ get: '撿到的東西好像沒登記', sold: '賣掉的貨好像沒扣', bought: '買到的東西好像沒登記' }[ms[0].k] + '，下一則會請 AI 補；也可以按「✏ 修改」');
     if (ev) toast('這回合 AI 沒有附帳目，下一則訊息會請它補記');
   }
 
@@ -366,7 +381,7 @@
 
     var qs = S.quests.filter(function (q) { return !q.done; });
     $('quests').innerHTML = qs.length ? qs.map(function (q) {
-      return '<li data-quest="' + esc(q.name) + '" data-tip="' + esc((q.note ? q.note + '　' : '') + '（點一下可以標為完成或放棄）') + '">' + esc(q.name) + ' <small>' + esc(q.stage || '') + '</small></li>';
+      return '<li data-quest="' + esc(q.name) + '" data-tip="' + esc((q.note ? q.note + '　' : '') + '（點一下可以標為完成或放棄）') + '">' + esc(q.name) + ' <small>' + esc(q.stage || '') + (q.ask > 1 ? '　很久沒進展' : '') + '</small></li>';
     }).join('') : '<li class="empty">目前沒有</li>';
   }
   function purseText() { return WG.COINS.map(function (c) { return c.name + ' ' + (S.res[c.key] | 0); }).join('、'); }

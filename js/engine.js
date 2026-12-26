@@ -51,6 +51,8 @@ WG.engine = (function () {
     s.tDone = early ? 0 : 1;   /* 事件先到：接下來的時空列屬於同一回合 */
     if (early && s.lastSt) syncSt(s, s.lastSt, go);
     var ev = events || [];
+    /* 給 app.js 檢查「撿了、賣了卻沒登記」用：只留相關事件的種類、名稱、理由 */
+    if (s.pack.wg) s.evs = ev.filter(function (e) { return e && /^(item|buy|sell|use|trash|earn|pay)$/.test(e.type); }).slice(0, 20).map(function (e) { return { type: e.type, name: str(e.name, 24), why: str(e.why, 30) }; });
     s.tN = ev.some(function (e) { return e && e.type === 'scene'; }) ? null : ev.filter(function (e) { return e && e.name && /^(npc|rel|nstat)$/.test(e.type); }).map(function (e) { return realName(s, String(e.name).replace(/[【】「」\s]/g, '')); });
     if (early) leave(s); heal(s);
     return r;
@@ -314,8 +316,19 @@ WG.engine = (function () {
     }
     var notes = [], skipped = 0;
     if (s.phase !== 'play') return { msg: '', skipped: 0 };
+    /* 付了銀幣或金幣卻沒報找零：記下來，正文若寫到找錢就提醒（見 app.js fmtCheck） */
+    if (s.pack.wg) {
+      delete s.chg;
+      var big = (events || []).filter(function (e) { if (!e || e.type !== 'pay') return false; var c = coinsOf(e); return c.c4 || c.c5; });
+      if (big.length && !(events || []).some(function (e) { return e && e.type === 'earn' && /找/.test(e.why || ''); })) s.chg = big.map(function (e) { return coinText(coinsOf(e)); }).join('、');
+    }
     /* 同一回合 buy 之後 AI 又用 item 寫一次「入手」：buy 已經入帳（或沒成交），這筆不重複加，只補說明 */
     if (s.pack.wg) {
+      /* 用硬幣跟當地人買，AI 誤寫成 buy（香格里拉）又沒寫點數價：當成入手，錢由 pay 扣 */
+      if ((events || []).some(function (e) { return e && e.type === 'pay'; })) events = events.map(function (e) {
+        if (!e || e.type !== 'buy' || !e.name || yen(e.price)) return e;
+        var c = {}; for (var k in e) c[k] = e[k]; c.type = 'item'; return c;
+      }).filter(function (e, i, a) { return !e || e.type !== 'item' || a.findIndex(function (x) { return x && x.type === 'item' && x.name === e.name && x.n === e.n; }) === i; });
       var bought = (events || []).filter(function (e) { return e && e.type === 'buy' && e.name; });
       events = (events || []).filter(function (e) {
         if (!e || e.type !== 'item') return true;
@@ -368,7 +381,7 @@ WG.engine = (function () {
           else if (li >= 0) { s.hurt = lv; notes.push('狀態：' + lv); log(s, '狀態：' + lv + (e.why ? '（' + e.why + '）' : '')); }
           break;
         case 'item':
-          if (s.pack.wg && coinByName(e.name)) { var ic = {}; ic[str(e.name)] = parseInt(e.n, 10) || 1; coinEarn(s, { coins: ic, why: e.from }, notes); break; }
+          if (s.pack.wg && (coinByName(e.name) || oldCoin(e.name))) { var ic = {}; ic[str(e.name)] = parseInt(e.n, 10) || 1; coinEarn(s, { coins: ic, why: e.from }, notes); break; }
           /* 同一回合用掉一部分，又把「剩下的」寫成入手：數量剛好等於剩餘就略過 */
           var lf = s.pack.wg && findItem(s, e.name);
           if (lf && lf.n === (parseInt(e.n, 10) || 1) && events.some(function (u) { return u && u.type === 'use' && u._u === lf.name; })) break;
@@ -424,7 +437,10 @@ WG.engine = (function () {
         case 'quest':
           if (!e.name) break;
           var qq = s.quests.filter(function (x) { return x.name === e.name; })[0];
+          /* 名稱寫得不完全一樣：只有一件互相包含的進行中任務時，當成同一件 */
+          if (!qq) { var ql = s.quests.filter(function (x) { return !x.done && x.name.length > 1 && String(e.name).length > 1 && (x.name.indexOf(e.name) >= 0 || String(e.name).indexOf(x.name) >= 0); }); if (ql.length === 1) qq = ql[0]; }
           if (!qq) { qq = { name: str(e.name, 30), stage: '', note: '', done: false }; s.quests.push(qq); log(s, '新任務：' + qq.name); }
+          qq.at = (s.turns | 0) + 1; delete qq.ask;   /* turns 在套用後才 +1 */
           if (e.stage) qq.stage = str(e.stage, 30);
           if (e.note) qq.note = str(e.note, 120);
           if (e.done && !qq.done) { qq.done = true; log(s, '完成任務：' + qq.name); notes.push('完成：' + qq.name); }
@@ -501,6 +517,8 @@ WG.engine = (function () {
   /* ---------- 異世界網購：點數、硬幣、買賣、垃圾桶、隱藏傳聞 ---------- */
   function coinList() { return (window.WG && WG.COINS) || []; }
   function coinByName(n) { n = str(n, 24).replace(/^王國/, ''); return coinList().filter(function (c) { return c.name === n || c.key === n; })[0]; }
+  /* 併掉的舊硬幣：小四方銀幣＝5 銅幣、小四方銅幣＝1/10 銅幣（合計後不足 1 枚進位） */
+  function oldCoin(n) { var m = /^(?:王國)?小(?:四方|方形|方)(銀|銅)幣$/.exec(str(n, 24)); return m ? (m[1] === '銀' ? 5 : 0.1) : 0; }
   function coinWealth(s) { return coinList().reduce(function (a, c) { return a + (s.res[c.key] | 0) * c.v; }, 0); }
   /* 失敗原因留到下一則玩家訊息送出後才清（見 app.js onConsumed），中途重新整理狀態不會弄丟 */
   function fail(s, notes, msg) { log(s, '（' + msg + '）'); notes.push('⚠ ' + msg); s.lastFail = (s.lastFail ? s.lastFail + '；' : '') + msg; return false; }
@@ -545,11 +563,12 @@ WG.engine = (function () {
   }
   /* 讀硬幣：{coins:{銅幣:3}}、{coins:"銅幣×3、銀幣×1"}、{coins:[{name,n}]}、或直接寫在事件裡 {銅幣:3} 都認 */
   function coinsOf(e) {
-    var c = e.coins, out = {};
-    function add(k, n) { var d = coinByName(k); n = Math.round(clamp(n, 0, 99999)); if (d && n) out[d.key] = (out[d.key] || 0) + n; }
+    var c = e.coins, out = {}, old = 0;
+    function add(k, n) { var d = coinByName(k); n = Math.round(clamp(n, 0, 99999)); if (d && n) out[d.key] = (out[d.key] || 0) + n; else if (n) old += n * oldCoin(k); }
     if (typeof c === 'string') c.replace(/([^\s、,，×xX*＊\d]+)\s*[×xX*＊]?\s*(\d+)/g, function (m, k, n) { add(k, n); });
     else if (Array.isArray(c)) c.forEach(function (x) { if (x) add(x.name || x.key, x.n); });
     else { var o = c && typeof c === 'object' ? c : e; Object.keys(o).forEach(function (k) { add(k, o[k]); }); if (o === e && e.name) add(e.name, e.n); }
+    if (old) out.c2 = (out.c2 || 0) + Math.ceil(old - 1e-9);
     return out;
   }
   function coinText(m) { return coinList().filter(function (d) { return m[d.key]; }).map(function (d) { return d.name + '×' + m[d.key]; }).join('、'); }
@@ -662,6 +681,9 @@ WG.engine = (function () {
   /* 附給 AI 的文字也會觸發世界書：硬幣、不在場的人、任務名稱每回合都附，中間插零寬空格，免得每回合都叫出一堆條目。
      地點與在場人物不插，讓它們的條目自然觸發。AI 若照抄零寬空格，讀事件時會拿掉 */
   function zw(t) { return Array.from(String(t)).join('\u200b'); }
+  /* 任務多久沒更新要問一次；問過就重新起算，不會每回合都問 */
+  var STALE = 8;
+  function stale(s, q) { return !q.done && q.at != null && (s.turns | 0) - q.at >= STALE; }
   function compactWG(s) {
     var p = s.player, o = {
       '我': [p.name, p.age + '歲', p.who].filter(Boolean).join('／'),
@@ -682,7 +704,7 @@ WG.engine = (function () {
       .map(function (n) { var v = s.npcs[n]; return zw(n + '＠' + (v.where || '不明') + (v.next ? '；' + v.next : '')) + (v.due && absMin(s.time) > v.due ? '（時間已過，這回合交代結果並更新）' : ''); });
     if (rec.length) o['人物動向'] = rec;
     var qs = s.quests.filter(function (q) { return !q.done; }).slice(-4);
-    if (qs.length) o['進行中'] = qs.map(function (q) { return zw(q.name + (q.stage ? '：' + q.stage : '')); });
+    if (qs.length) o['進行中'] = qs.map(function (q) { return zw(q.name + (q.stage ? '：' + q.stage : '')) + (stale(s, q) ? '（' + STALE + ' 回合沒更新：已完成就送 quest done:true；還在進行就更新 stage，劇情可以順勢提一下，不要硬推）' : ''); });
     /* 王命：AI 忘了回報 letter 時，附 6 回合就停，免得信一直送來 */
     if (s.rumorFired && !s.letterDone && (s.letterN | 0) < 6) o['王命'] = '國王已下令召見玩家。未來幾天內，由玩家所在地的領主派人送來蓋王家蠟印的信，要玩家前往王都，不能無視。挑自然的時機安排，正文要寫出「國王的信」；信交到玩家手上的那回合，在 wg 區塊加 {"type":"letter"}';
     else if (!s.rumorFired && rumorCount(s) >= 2) o['風傳'] = '玩家的事蹟漸漸傳開，偶爾可由吟遊詩人、外地商人或旅人口中自然提到，不要每回合寫';
@@ -695,6 +717,7 @@ WG.engine = (function () {
     var ch = false;
     if (s.fix) { delete s.fix; ch = true; }
     if (s.lastFail) { delete s.lastFail; ch = true; }
+    if (s.pack.wg) s.quests.filter(function (q) { return !q.done; }).slice(-4).forEach(function (q) { if (stale(s, q)) { q.at = s.turns | 0; q.ask = (q.ask | 0) + 1; ch = true; } });
     if (s.rumorFired && !s.letterDone) { s.letterN = (s.letterN | 0) + 1; ch = true; }
     return ch;
   }
@@ -751,8 +774,10 @@ WG.engine = (function () {
     if (s.dead === undefined) s.dead = false;
     fixObj(s);
     /* 世界包寫死在程式裡：改版後舊存檔直接用新的 */
-    if (s.pack && s.pack.wg && window.WG.PACK) { s.pack = JSON.parse(JSON.stringify(WG.PACK)); s.pack.res.forEach(function (x) { if (s.res[x.key] == null) s.res[x.key] = x.init; }); }
+    if (s.pack && s.pack.wg && window.WG.PACK) { s.pack = JSON.parse(JSON.stringify(WG.PACK)); s.pack.res.forEach(function (x) { if (s.res[x.key] == null) s.res[x.key] = x.init; });
+      var oc = (s.res.c3 | 0) * 5 + (s.res.c1 | 0) / 10; if (oc) s.res.c2 = (s.res.c2 | 0) + Math.ceil(oc - 1e-9); delete s.res.c3; delete s.res.c1; }
     if (!s.trash) s.trash = [];
+    (s.quests || []).forEach(function (q) { if (q.at == null) q.at = s.turns | 0; });
     return s;
   }
 

@@ -82,6 +82,11 @@ with sync_playwright() as p:
     pg.wait_for_timeout(9000); ok('98,000 pt 入帳' in f.inner_text('#stream'), '沒包標籤的正文照樣顯示')
     f.fill('#input', '繼續走'); f.press('#input', 'Enter'); pg.wait_for_timeout(1500); s = pg.evaluate('SENT')[-1]
     ok('沒有附 wg 區塊' in s and 'hc-btn' in s and '灰袍男子' in s, '下一則訊息提醒格式、請補帳目，並告知人物更正')
+    # 撿到東西沒登記：下一則請 AI 補
+    pg, f = start(b, 'conv-G'); reg(f); pg.wait_for_timeout(5500)
+    pg.evaluate("""() => { var c = document.querySelector('#chat'), u = [...c.querySelectorAll('.is-user')].pop().cloneNode(true), a = document.createElement('div'); a.className = 'message-item is-ai'; a.innerHTML = '<div class="message-bubble"><p class="hc-st">異世界第3天｜傍晚｜達利亞・市集邊緣</p><p class="hc-p">你蹲下來，撿起一枚藍色徽章。</p><hc-btn send="繼續">繼續</hc-btn><pre><code class="language-wg">{"protocol":"wg/v1","events":[{"type":"time","add":"1小時"}]}</code></pre></div>'; (u.querySelector('.message-bubble') || u).textContent = '撿起徽章'; c.appendChild(u); c.appendChild(a); }""")
+    pg.wait_for_timeout(9000); f.fill('#input', '繼續走'); f.press('#input', 'Enter'); pg.wait_for_timeout(1500); s = pg.evaluate('SENT')[-1]
+    ok('沒有登記入手' in s and '藍色徽章' in s, '撿到沒登記：下一則訊息請 AI 補')
     # 封鎖儲存
     pg, f = start(b, 'conv-B', init="""if (window !== window.top) ['indexedDB','localStorage'].forEach(function (k) { Object.defineProperty(window, k, { get: function () { throw new DOMException('blocked', 'SecurityError'); } }); });""")
     reg(f); pg.wait_for_timeout(3500); f.evaluate('location.reload()'); f = frame(pg, '#items .cell'); ok('生鏽的劍' in f.inner_text('#items'), '瀏覽器封鎖儲存：從頁面備份讀回')

@@ -1,13 +1,13 @@
 /* node test/wg.test.js — 中年男的異世界網購生活：買賣、硬幣、垃圾桶、隱藏傳聞 */
 global.window = global;
-require('../js/s2t.js'); require('../js/json.js'); require('../js/pack.js'); require('../js/wgpack.js'); require('../js/engine.js'); require('../js/img.js');
+require('../js/s2t.js'); require('../js/json.js'); require('../js/pack.js'); require('../js/wgpack.js'); require('../js/engine.js'); require('../js/miss.js'); require('../js/img.js');
 var E = WG.engine, assert = require('assert'), n = 0;
 function t(name, f) { f(); n++; console.log('✓', name); }
 function fresh() { return E.createWG({ name: '佐藤', age: 40, who: '鄉下插畫家', look: '' }, 'c1', 'adult'); }
 function ev(s, list) { return E.apply(s, list); }
 
 t('建檔：直接進入遊玩、硬幣與點數為 0、風聲 0', function () {
-  var s = fresh(); assert.strictEqual(s.phase, 'play'); assert.strictEqual(s.res.pt, 0); assert.strictEqual(s.res.c1, 0); assert.strictEqual(s.stats.fame, 0);
+  var s = fresh(); assert.strictEqual(s.phase, 'play'); assert.strictEqual(s.res.pt, 0); assert.strictEqual(s.res.c2, 0); assert.strictEqual(WG.COINS.length, 3); assert.strictEqual(s.stats.fame, 0);
   assert.strictEqual(E.timeLabel(s), '異世界第1天｜上午');
 });
 t('儲值：賣物品得點數，物品扣除', function () {
@@ -32,9 +32,9 @@ t('購買：餘額不足整筆失敗，物品不入帳，下回合提示一次',
   E.consumed(s); assert.ok(JSON.stringify(E.compact(s)).indexOf('未成交') < 0, '送出後清掉');
 });
 t('硬幣收入／支出：優先用剛好的面額', function () {
-  var s = fresh(); ev(s, [{ type: 'earn', coins: { 銅幣: 3, 小四方銅幣: 5 } }]);
-  assert.strictEqual(s.res.c2, 3); assert.strictEqual(s.res.c1, 5);
-  ev(s, [{ type: 'pay', coins: { 銅幣: 1 } }]); assert.strictEqual(s.res.c2, 2);
+  var s = fresh(); ev(s, [{ type: 'earn', coins: { 銅幣: 3, 銀幣: 1 } }]);
+  assert.strictEqual(s.res.c2, 3); assert.strictEqual(s.res.c4, 1);
+  ev(s, [{ type: 'pay', coins: { 銅幣: 1 } }]); assert.strictEqual(s.res.c2, 2); assert.strictEqual(s.res.c4, 1);
 });
 t('硬幣支出：不夠付就整筆失敗', function () {
   var s = fresh(); ev(s, [{ type: 'earn', coins: { 銅幣: 1 } }]); ev(s, [{ type: 'pay', coins: { 銀幣: 1 } }]);
@@ -43,6 +43,38 @@ t('硬幣支出：不夠付就整筆失敗', function () {
 t('硬幣支出：拆大幣找零', function () {
   var s = fresh(); ev(s, [{ type: 'earn', coins: { 銀幣: 1 } }]); ev(s, [{ type: 'pay', coins: { 銅幣: 2 } }]);
   assert.strictEqual(E.coinWealth(s), 500 - 20);
+});
+t('付大幣漏報找零：記下提醒；有報或付銅幣就不記', function () {
+  var s = fresh(); ev(s, [{ type: 'earn', coins: { 銀幣: 3, 銅幣: 9 } }]);
+  ev(s, [{ type: 'pay', coins: { 銀幣: 1 } }]); assert.strictEqual(s.chg, '銀幣×1');
+  ev(s, [{ type: 'pay', coins: { 銅幣: 2 } }]); assert.ok(!s.chg);
+  ev(s, [{ type: 'pay', coins: { 銀幣: 1 } }, { type: 'earn', coins: { 銅幣: 45 }, why: '找零' }]); assert.ok(!s.chg);
+});
+t('當地買東西誤用 buy 又寫 pay：東西要入手、錢只扣一次', function () {
+  var s = fresh(); s.res.pt = 80000; ev(s, [{ type: 'earn', coins: { 金幣: 1 } }]);
+  ev(s, [{ type: 'buy', name: '驅蟲魔石', n: 1 }, { type: 'pay', coins: { 銀幣: 2 } }, { type: 'item', name: '驅蟲魔石', n: 1 }]);
+  assert.strictEqual(s.res.pt, 80000); assert.strictEqual(E.coinWealth(s), 1000); assert.strictEqual(s.items[0] && s.items[0].n, 1);
+});
+t('任務：8 回合沒更新才問一次，更新後重算；名稱寫短也對得上', function () {
+  var s = fresh(); E.turn(s, [{ type: 'quest', name: '替瑟琳妲送信', stage: '已接下' }]);
+  function asks() { return JSON.stringify(E.compact(s)['進行中'] || '').indexOf('沒更新') >= 0; }
+  for (var i = 0; i < 7; i++) E.turn(s, []); assert.ok(!asks()); E.turn(s, []); assert.ok(asks());
+  E.consumed(s); assert.ok(!asks()); assert.strictEqual(s.quests[0].ask, 1);
+  E.turn(s, [{ type: 'quest', name: '送信', done: true }]); assert.strictEqual(s.quests.length, 1); assert.ok(s.quests[0].done); assert.ok(!E.compact(s)['進行中']);
+});
+t('漏登記：撿到、賣掉、買下', function () {
+  function k(ev, txt, u, it) { return WG.miss(ev, txt, u, it).map(function (x) { return x.k; }).join(); }
+  assert.strictEqual(k([], '你蹲下來撿起一枚戒指。', '看看四周', []), 'get');
+  assert.strictEqual(k([], '林子裡很安靜。', '我採一些赤露草', []), 'get');
+  assert.strictEqual(k([{ type: 'item', name: '戒指' }], '你撿起戒指。', '撿戒指', []), '');
+  assert.strictEqual(k([], '你把晾衣夾收進物品箱。', '收攤', ['晾衣夾']), '');
+  assert.strictEqual(k([], '她撿起一把菜刀。你撿起石頭朝狼丟去。', '看她做事', []), '');
+  assert.strictEqual(k([], '老闆說沒有。', '挖土機要多少錢？去採購', []), '');
+  assert.strictEqual(k([{ type: 'earn', why: '擺攤' }], '收攤了。', '賣', ['晾衣夾']), 'sold');
+  assert.strictEqual(k([{ type: 'earn', why: '擺攤' }, { type: 'use', name: '晾衣夾' }], '收攤了。', '賣', ['晾衣夾']), '');
+  assert.strictEqual(k([{ type: 'earn', why: '送信委託' }], '領錢。', '領錢', ['晾衣夾']), '');
+  assert.strictEqual(k([{ type: 'pay', why: '買驅蟲魔石' }], '付錢。', '買', []), 'bought');
+  assert.strictEqual(k([{ type: 'pay', why: '買麵包' }], '付錢。', '買', []), '');
 });
 t('風聲：每次最多 ±1，範圍 0–5', function () {
   var s = fresh(); ev(s, [{ type: 'stat', key: 'fame', n: 3 }]); assert.strictEqual(s.stats.fame, 1);
@@ -102,9 +134,14 @@ t('儲值用簡稱也對得到；有兩件像的就不猜', function () {
 });
 t('硬幣各種寫法、入手硬幣自動進錢包、外國銀幣算物品', function () {
   var s = fresh(); ev(s, [{ type: 'earn', coins: '銅幣×3、小四方銀幣×1' }, { type: 'earn', 銅幣: 2 }, { type: 'earn', coins: [{ name: '銀幣', n: 1 }] }, { type: 'item', name: '金幣', n: 2 }, { type: 'item', name: '外國銀幣', n: 4 }]);
-  assert.deepStrictEqual([s.res.c2, s.res.c3, s.res.c4, s.res.c5, s.items.length], [5, 1, 1, 2, 1]);
+  assert.deepStrictEqual([s.res.c2, s.res.c4, s.res.c5, s.items.length], [10, 1, 2, 1]);
 });
-t('支出：指定的硬幣剛好有就照付', function () { var s = fresh(); s.res.c2 = 10; s.res.c3 = 2; ev(s, [{ type: 'pay', coins: { 銅幣: 5 } }]); assert.strictEqual(s.res.c2, 5); assert.strictEqual(s.res.c3, 2); });
+t('支出：指定的硬幣剛好有就照付', function () { var s = fresh(); s.res.c2 = 10; s.res.c4 = 2; ev(s, [{ type: 'pay', coins: { 銅幣: 5 } }]); assert.strictEqual(s.res.c2, 5); assert.strictEqual(s.res.c4, 2); });
+t('併掉的小四方硬幣：舊存檔與 AI 寫出的舊名稱都換成銅幣，不足 1 枚進位', function () {
+  var s = fresh(); s.res.c1 = 23; s.res.c3 = 4; s.res.c2 = 1; s = E.migrate(JSON.parse(JSON.stringify(s))); assert.strictEqual(s.res.c2, 1 + 20 + 3); assert.ok(!('c1' in s.res) && !('c3' in s.res)); s = E.migrate(s); assert.strictEqual(s.res.c2, 24);
+  s = fresh(); ev(s, [{ type: 'earn', coins: { 小四方銀幣: 2, 小四方銅幣: 7 } }]); assert.strictEqual(s.res.c2, 11);
+  ev(s, [{ type: 'pay', coins: { 小四方銅幣: 10 } }, { type: 'item', name: '小四方銀幣', n: 1 }]); assert.strictEqual(s.res.c2, 15); assert.strictEqual(s.items.length, 0);
+});
 t('支出隨機 20000 次：總額分毫不差、不會變負數', function () {
   var keys = WG.COINS.map(function (c) { return c.key; }), R = function (n) { return Math.floor(Math.random() * n); };
   for (var i = 0; i < 20000; i++) {
