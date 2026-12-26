@@ -3,7 +3,7 @@
   var E = WG.engine, ST = WG.store, PK = WG.pack;
   var DEMO = window.parent === window || /[?&]demo=1/.test(location.search);
   var MODE = 'all';
-  var TAIL = '\n（以上是面板狀態，以此為準；時空列的天數、時段、地點從這裡接續。這回合只要有買賣、收支、得失物品、時間經過、換地點、風聲變化、人物進出、任務進展或完成，就要在正文之後、按鈕之前寫進 wg 區塊；達成設定所列的大事要照規定回報。加減都由面板算，正文不要自己報餘額。）';
+  var TAIL = '\n（以上是面板狀態，以此為準；時空列的天數、時段、地點從這裡接續。這回合只要有買賣、收支、得失物品、時間經過、換地點、風聲變化、人物進出、任務進展或完成，就要在正文之後、按鈕之前寫進 wg 區塊；達成設定所列的大事要照規定回報。加減都由面板算，正文不要自己報餘額。';   /* 結尾的「）」由 WG.lenTail 補上 */
   var S = null, conv = '', userCnt = 0, busy = false, hist = [], itemTab = '', turn = 0, recent = {}, curRun = ''; var curRv = 0;
   var $ = function (id) { return document.getElementById(id); };
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -25,12 +25,14 @@
 
   /* 頂欄與開局表單的「AI 模型」按鈕（共用模組 js/lt-model-ui.js，宿主端 loader/lt-model.js，正本在 xiuxian-panel） */
   if (window.LTModelUI) LTModelUI.init({ post: post, mount: document.querySelector('.t-tools'), before: document.querySelector('.t-tools [data-a="menu"]'), toast: function (t) { toast(t); }, busy: function () { return busy; }, recommend: [
-    { family: 'Gemini Helium', line: '極光', note: '推薦：實測記帳與守規則最穩，無限卡可用' },
-    { family: 'Claude Sonnet 4.5', line: '凌波', note: '文筆細膩；硬幣偶爾記錯，要留意錢包，無限卡可用' },
-    { family: 'Gemini 3.8 Flash', line: '曙光', note: '點數較低的大模型' },
-    { family: 'DeepSeek V4 Pro', line: '凌波', note: '平價推薦，無限卡可用' },
-    { family: 'DeepSeek V4 Flash', line: '凌波', note: '最省點數，長時間遊玩首選，無限卡可用' },
-    { family: 'DeepSeek V4.1 Flash', line: '凌波', note: '省點數，正文偏短' }
+    /* 字數與特色來自 2026-12-27 實測（5 個模型 × 短中長 × 5 回合），見「篇幅與模型實測」 */
+    { family: 'DeepSeek V4 Flash', line: '凌波', note: '推薦：短中長都照設定寫，會停下來等你決定，無限卡可用' },
+    { family: 'Gemini Helium', line: '極光', note: '寫得俐落，無限卡可用。建議短或中；選長可能替你買東西、擺攤，偶爾混簡體字（面板會轉）' },
+    { family: 'GLM-5.3 Flash', note: '字數最準，配角很活。回覆有時要等比較久' },
+    { family: 'Muse Ember 1.1', note: '描寫最細，不替你決定；字數偏多，選短約 780 字、選中就有約 1450 字，點數較高' },
+    { family: 'Claude Sonnet 4.5', line: '凌波', note: '對話自然，無限卡可用。建議短；選中、長可能替你講話、付錢、買東西' },
+    { family: 'DeepSeek V4 Pro', line: '凌波', note: '平價推薦（篇幅未測）' },
+    { family: 'Gemini 3.8 Flash', line: '曙光', note: '點數較低的大模型（篇幅未測）' }
   ] });
   function cfModelTxt() { var b = document.getElementById('cfModel'); if (b && window.LTModelUI) b.textContent = '🤖 ' + (LTModelUI.current() || '選擇模型'); }
 
@@ -91,7 +93,7 @@
   function arm() {
     if (!S || S.phase !== 'play') { post({ t: 'arm', off: true }); return; }
     var pool = E.pool(S).filter(function (p) { return !(recent[p.k] && turn - recent[p.k] < 3); });
-    post({ t: 'arm', obj: E.compact(S), tail: TAIL, pool: pool, lk: [], mx: 6 });
+    post({ t: 'arm', obj: E.compact(S), tail: TAIL + WG.lenTail(lenSel()), pool: pool, lk: [], mx: 6 });
   }
   /* 一次性的提示（更正、未成交、王命次數）跟著這則訊息送出後就清掉 */
   function onConsumed(keys) { turn++; keys.forEach(function (k) { recent[k] = turn; }); if (S && E.consumed(S)) save(); else arm(); }
@@ -510,7 +512,7 @@
 
   function openWorldInfo() {
     modal('<h3>說明</h3><h4>香格里拉</h4><p>日本的網購站，1 pt＝1 日圓。餘額只能靠「儲值」：把實物賣給系統換點數。<b>硬幣一律拒收</b>，要先用硬幣買當地的實物，再賣給系統。餘額不夠就買不成，不能賒帳。</p>' +
-      '<h4>硬幣</h4><table>' + WG.COINS.map(function (c) { return '<tr><th>' + c.name + '</th><td>約 ' + E.fmt(c.v * 100) + ' 日圓</td></tr>'; }).join('') + '</table>' +
+      '<h4>AI 模型與篇幅</h4><p>劇情由 AI 寫，換模型、換篇幅（☰）效果差很多。以下是 2026-12-27 實測，每種只測 5 回合，僅供參考：</p><p>・<b>可能替你行動</b>：極光、Claude Sonnet 4.5 選「長」時，會自己付錢、進貨、替你講話。不想要就選短或中，或重說一次。<br>・<b>可能記錯帳</b>：AI 偶爾漏記撿到的東西或寫錯硬幣種類，用「✏ 修改」調回來。<br>・<b>字數會有出入</b>：Muse Ember 1.1 選「中」也會寫到約 1450 字。<br>・<b>點數</b>依平台規則計算，開始前先看模型選單上的標示。</p><h4>硬幣</h4><table>' + WG.COINS.map(function (c) { return '<tr><th>' + c.name + '</th><td>約 ' + E.fmt(c.v * 100) + ' 日圓</td></tr>'; }).join('') + '</table>' +
       '<h4>風聲</h4><table>' + WG.FAME.map(function (x, i) { return '<tr><th>' + i + '</th><td>' + x + '</td></tr>'; }).join('') + '</table><p class="small">公開使用明顯的現代物品、大量賣稀罕貨會上升；低調一陣子、找到靠山、搬家會下降。</p>' +
       '<h4>記帳</h4><p>點數、硬幣、物品都由面板計算。AI 漏記或記錯時，按右上角「✏ 修改」。</p>');
   }
@@ -540,6 +542,14 @@
     old();
   }
   function impFix(s) { var c = s.player && s.player.img; if (c && c.pd) { c.data = c.pd; delete c.pd; c.st = 'ok'; } if (!s.mode) s.mode = MODE; if (curRole) s.role = curRole; if (WG.img) WG.img.retryFailed(s); return s; }
+  /* 篇幅：跟著存檔走（換裝置也一樣），新角色用上次選的 */
+  var lenMem = '';
+  function lenSel() { var v = S && S.len || lenMem; if (!v) try { v = localStorage.getItem('wg-len'); } catch (e) {} return WG.lenOf(v); }
+  function lenSet(v) { lenMem = v = WG.lenOf(v); try { localStorage.setItem('wg-len', v); } catch (e) {} if (S) { S.len = v; save(); } arm(); }
+  function lenHtml() { var c = lenSel(); return '<span class="lenseg">' + Object.keys(WG.LEN).map(function (k) { return '<button type="button" class="btn sm' + (k === c ? ' on' : '') + '" data-len="' + k + '" aria-pressed="' + (k === c) + '">' + k + '<small> ' + (/約 \d+/.exec(WG.LEN[k]) || [''])[0] + ' 字</small></button>'; }).join('') + '</span>'; }
+  /* 實測風險：選「長」又用容易替玩家行動的模型時提醒 */
+  function lenRisk() { var m = window.LTModelUI && LTModelUI.current() || ''; return lenSel() === '長' && /helium|極光|sonnet\s*4\.5/i.test(m) ? '提醒：目前的模型選「長」時，實測會替你講話、付錢或買東西。想自己決定每一步，建議改「中」或換 V4 Flash。' : ''; }
+  function lenBind(el, quiet) { if (el) el.onclick = function (e) { var b = e.target.closest('[data-len]'); if (!b) return; lenSet(b.dataset.len); el.innerHTML = lenHtml(); var rk = lenRisk(); if (rk) toast(rk); else if (!quiet) toast('下一回合起，正文篇幅：' + b.dataset.len); }; }
   function btnSend() { try { return localStorage.getItem('wg-btnsend') !== '0'; } catch (e) { return true; } }
   /* 找回先前的角色：重新開始、刪除、清空時都會備份；同一張卡的才列，這個對話的排前面 */
   function openOld() {
@@ -568,6 +578,7 @@
       '<p class="small">存檔跟著這個對話。換新對話時可以用匯入接續。存檔碼只能匯入同一張卡。</p>' +
       '<div id="mCloud" class="cloud"></div>' +
       '<p><label class="ck"><input type="checkbox" id="mBtn"' + (btnSend() ? ' checked' : '') + '> 劇情選項按了直接送出（不勾：先填進輸入框，可以改了再送）</label></p>' +
+      '<div class="lenrow"><b>正文篇幅</b> <span id="mLen">' + lenHtml() + '</span><p class="small">這是目標字數，實際長短依 AI 模型而定。選「長」時，有些模型（極光、Claude Sonnet 4.5）可能替你講話、付錢或買東西。</p></div>' +
       '<p><button class="btn" id="mOld">找回先前的角色</button></p>' +
       '<p><button class="btn" id="mReset" style="border-color:var(--red);color:var(--red)">刪除這個對話的角色，重新登記</button></p>');
     $('mExp').onclick = function () { if (!S) return toast('沒有角色'); expCode(function (code) { $('mCode').value = code; $('mCode').select(); toast('存檔碼已產生（' + code.length + ' 字），按「複製」帶走'); }, false); };
@@ -589,7 +600,7 @@
     };
     $('mUp').onclick = function () { $('mFile').click(); };
     $('mFile').onchange = function () { var f = this.files && this.files[0]; if (!f) return; var r = new FileReader(); r.onload = function () { $('mCode').value = String(r.result || '').trim(); doImp(r.result); }; r.readAsText(f); this.value = ''; };
-    $('mOld').onclick = openOld;
+    $('mOld').onclick = openOld; lenBind($('mLen'));
     $('mBtn').onchange = function () { try { localStorage.setItem('wg-btnsend', this.checked ? '1' : '0'); } catch (e) {} toast(this.checked ? '選項按了直接送出' : '選項會先填進輸入框'); };
     $('mReset').onclick = function () {
       if (!confirm('確定刪除這個對話的角色？（會先備份，之後可以從「找回先前的角色」換回來）')) return;
@@ -964,6 +975,7 @@
       '<button type="button" data-job="自訂"' + (cf.job === '自訂' ? ' class="on"' : '') + '><b>自訂</b><span>自己寫，擅長與不擅長由 AI 依常識判斷</span></button></div>' +
       '<input id="cfCustom" maxlength="40" value="' + esc(cf.custom) + '" placeholder="例：便利商店店長，二十年夜班"' + (cf.job === '自訂' ? '' : ' hidden') + '></div>' +
       (window.LTModelUI ? '<div class="fld"><label>AI 模型 <small>（之後也能在頂欄換）</small></label><button class="btn sm" id="cfModel" type="button"></button></div>' : '') +
+      '<div class="fld"><label>正文篇幅 <small>（之後能在 ☰ 換）</small></label><span id="cfLen">' + lenHtml() + '</span></div>' +
       '<div class="nav"><button class="btn" data-a="min">回聊天</button><button class="btn pri" id="cfGo">確認，開始異世界生活</button></div></div>', true);
     $('cfPics').onclick = function (e) { var b = e.target.closest('[data-pic]'); if (!b) return; cf.pic = b.dataset.pic; [].forEach.call(this.children, function (x) { x.classList.toggle('on', x === b); }); };
     $('cfAge').addEventListener('change', function () { if (!cf.pic) $('cfPics').innerHTML = picBtns(WG.img.playerCode({ age: this.value })); });
@@ -973,6 +985,7 @@
       $('cfCustom').hidden = cf.job !== '自訂'; if (cf.job === '自訂') $('cfCustom').focus();
     };
     if ($('cfCloud')) $('cfCloud').onclick = function () { keepForm(); openCloudPick(openCreate); };
+    lenBind($('cfLen'), true);
     if ($('cfModel')) { cfModelTxt(); $('cfModel').onclick = function () { LTModelUI.open(); }; }
     $('cfGo').onclick = function () {
       keepForm();
@@ -980,7 +993,7 @@
       if (!cf.name) { $('cfName').focus(); return toast('請填姓名'); }
       if (!(cf.age >= 30 && cf.age <= 55)) { $('cfAge').focus(); return toast('年齡要在 30～55 之間'); }
       if (cf.job === '自訂' && !cf.custom) { $('cfCustom').focus(); return toast('請描述你的前職'); }
-      S = E.createWG({ name: cf.name, age: cf.age, look: cf.look, job: cf.job, custom: cf.custom, gender: '男', who: cf.job === '自訂' ? cf.custom : cf.job }, conv, MODE);
+      var ln = lenSel(); S = E.createWG({ name: cf.name, age: cf.age, look: cf.look, job: cf.job, custom: cf.custom, gender: '男', who: cf.job === '自訂' ? cf.custom : cf.job }, conv, MODE); S.len = ln;
       if (cf.pic) S.player.pic = cf.pic;
       S.uSeen = userCnt; S.runSig = curRun; RW.clear();
       closeModal(); save(); render(); renderStream(); sendOpen();

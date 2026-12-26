@@ -14,3 +14,10 @@ window.WG = window.WG || {};
   };
   WG.s2t = function (t) { return String(t == null ? '' : t).replace(/\s*[（(](?:參?見\s*)?[RCLIE]\d{2}(?:\s*[、～~]\s*[RCLIE]?\d{2})*[）)]/g, '').replace(/([头毛鬓金黑白秀短长])发(?=[，。、的上丝型色間间]|$)/g, '$1髮').replace(RX, function (c) { return M[c]; }); };
 })();
+/* 篇幅：玩家選短／中／長，每則訊息都附，放在面板提醒句的括號裡最後面（聊天畫面會一起藏起來；少附一回合就會變回「中」）。字句和角色卡輸出約定的【正文篇幅】要一致 */
+(function () {
+  var L = { '短': '8～10 段、約 600 字', '中': '12～15 段、約 900 字', '長': '18～22 段、約 1400 字' };
+  WG.LEN = L;
+  WG.lenOf = function (v) { return L[v] ? v : '中'; };
+  WG.lenTail = function (v) { v = WG.lenOf(v); return '【篇幅：' + v + '】這回合正文寫 ' + L[v] + '。玩家只做他輸入的事，不替他講話或多做決定。）'; };
+})();

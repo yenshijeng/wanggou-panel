@@ -239,3 +239,4 @@ button.cell{padding:0;justify-content:flex-end}.cell>.ii{position:absolute;inset
 @media (max-width:560px){.pics{grid-template-columns:repeat(3,1fr)}}
 h4 .add{float:right}
 #upBtn{position:fixed;left:50%;top:56px;transform:translateX(-50%);z-index:65;box-shadow:0 2px 12px rgba(0,0,0,.5);max-width:92vw}
+.lenseg{display:inline-flex;flex-wrap:wrap;gap:6px}.lenseg .btn.on{border-color:var(--gold,#d8b46a);color:var(--gold,#d8b46a);font-weight:bold}.lenseg small{opacity:.75}.lenrow{margin:10px 0}.lenrow .small{margin:4px 0 0}
