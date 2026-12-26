@@ -13,7 +13,7 @@
   function post(m) { if (DEMO) return demoHandle(m); try { parent.postMessage(Object.assign({ lt: 1 }, m), '*'); } catch (e) {} }
   window.addEventListener('message', function (e) {
     var d = e.data; if (!d || d.lt !== 1) return;
-    if (d.t === 'hist') { hist = d.items || []; renderStream(); setBusy(!!d.busy); if (!d.busy) { stPlace(); clearTimeout(fmtT); fmtT = setTimeout(fmtCheck, 2500); } }
+    if (d.t === 'hist') { hist = d.items || []; hist.forEach(function (h) { if (h.r === 'a' && h.b) h.b = WG.noLeak(h.b); }); renderStream(); setBusy(!!d.busy); if (!d.busy) { stPlace(); clearTimeout(fmtT); fmtT = setTimeout(fmtCheck, 2500); } }
     else if (d.t === 'busy') setBusy(!!d.on);
     else if (typeof d.t === 'string' && d.t.indexOf('model:') === 0 && window.LTModelUI) { LTModelUI.handle(d); cfModelTxt(); }
     else if (d.t === 'conv') { curRv = d.rv | 0; onConv(d.id || '', d.u | 0, d.run || '', d.bak || '', d.role || '', d.cloud || ''); }
@@ -337,7 +337,7 @@
     $('pending').innerHTML = S.pending.map(function (q, i) {
       var e = q.e;
       if (q.kind === 'use') return '<li>AI 寫了用掉<b>「' + esc(e.name) + '」' + (e.n > 1 ? '×' + e.n : '') + '</b>，這通常用完還在，先幫你留著。<div class="pb"><button data-pend="' + i + '" data-ok="0">還在</button><button data-pend="' + i + '" data-ok="1">已經沒了</button></div></li>';
-      if (q.kind === 'sell') return '<li>AI 寫了賣掉<b>「' + esc(e.name) + '」' + (e.n > 1 ? '×' + e.n : '') + '</b>，' + E.fmt(e.price) + ' pt，但物品箱沒有這件的紀錄。<br><small>劇情裡你真的有拿到、也同意賣掉，就按補入帳。</small><div class="pb"><button data-pend="' + i + '" data-ok="1">補入帳</button><button data-pend="' + i + '" data-ok="0">不算</button></div></li>';
+      if (q.kind === 'sell') return '<li>賣掉了<b>「' + esc(e.name) + '」' + (e.n > 1 ? '×' + e.n : '') + '</b>，' + E.fmt(e.price) + ' pt 已入帳。<br><small>這件東西之前沒有入手紀錄。如果你沒有要賣，可以取消。</small><div class="pb"><button data-pend="' + i + '" data-ok="1">沒問題</button><button data-pend="' + i + '" data-ok="0">取消，東西還我</button></div></li>';
       return '<li><b>' + esc(e.name) + '</b> <small>' + (q.kind === 'skill' ? esc(pk.skillName) : esc(e.cat || '')) + '</small><br><small>' + esc(e.desc || '') + '</small>' +
         '<div class="pb"><button data-pend="' + i + '" data-ok="1">收下</button><button data-pend="' + i + '" data-ok="0">不收</button></div></li>';
     }).join('');

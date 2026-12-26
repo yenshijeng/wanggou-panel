@@ -16,7 +16,7 @@ t('儲值：賣物品得點數，物品扣除', function () {
   assert.strictEqual(s.res.pt, 600); assert.strictEqual(s.items.filter(function (i) { return i.name === '蘑菇'; })[0].n, 1);
 });
 t('儲值：沒有的東西不成交；硬幣拒收', function () {
-  var s = fresh(); ev(s, [{ type: 'sell', name: '鐵礦', n: 1, price: 999 }]); assert.strictEqual(s.res.pt, 0);
+  var s = fresh(); ev(s, [{ type: 'item', name: '鐵礦', n: 1 }, { type: 'sell', name: '鐵礦', n: 5, price: 999 }]); assert.strictEqual(s.res.pt, 0); s = fresh();
   ev(s, [{ type: 'earn', coins: { 銀幣: 2 } }]); ev(s, [{ type: 'sell', name: '銀幣', n: 1, price: 500 }]);
   assert.strictEqual(s.res.pt, 0); assert.strictEqual(s.res.c4, 2);
 });
@@ -132,21 +132,22 @@ t('買了又寫一次入手（DS V4 Flash 實際輸出）：不重複加；沒�
   assert.strictEqual(s.items[0].n, 17); assert.strictEqual(s.items[0].desc, '白瓷盤');
   ev(s, [{ type: 'buy', name: '發電機', price: 99999 }, { type: 'item', name: '發電機' }]); assert.strictEqual(s.items.length, 1);
 });
-t('賣了沒登記的東西（Sonnet 4.5 實際輸出）：先問玩家，補入帳或不算', function () {
-  var s = fresh(); ev(s, [{ type: 'sell', name: '生鏽的劍', price: 100000 }]); assert.strictEqual(s.res.pt, 0); assert.strictEqual(s.pending.length, 1); assert.ok(E.compact(s)['上回合未成交']);
-  E.resolvePending(s, 0, true); assert.strictEqual(s.res.pt, 100000); assert.ok(!E.compact(s)['上回合未成交']); assert.ok(/已入帳/.test(E.compact(s)['上回合更正']));
-  s = fresh(); ev(s, [{ type: 'sell', name: '生鏽的劍', price: 100000 }]); E.resolvePending(s, 0, false); assert.strictEqual(s.res.pt, 0); assert.strictEqual(s.pending.length, 0);
+t('賣了沒登記的東西（V4 Flash、Sonnet 4.5 實際輸出）：先入帳，後面的購買不會斷；可以取消拿回', function () {
+  var s = fresh(); ev(s, [{ type: 'sell', name: '生鏽的劍', price: 100000 }, { type: 'buy', name: '卡式爐', price: 3000 }]); assert.strictEqual(s.res.pt, 97000); assert.strictEqual(s.pending.length, 1); assert.ok(!E.compact(s)['上回合未成交']);
+  E.resolvePending(s, 0, false); assert.strictEqual(s.res.pt, 0); assert.ok(s.items.some(function (i) { return i.name === '生鏽的劍'; })); assert.ok(/退回/.test(E.compact(s)['上回合更正']));
+  s = fresh(); ev(s, [{ type: 'sell', name: '生鏽的劍', price: 100000 }]); E.resolvePending(s, 0, true); assert.strictEqual(s.res.pt, 100000); assert.strictEqual(s.pending.length, 0);
 });
 t('混進來的簡體字轉繁體；兩邊都有的字不動', function () {
   assert.strictEqual(WG.s2t('遠處传来声音，年轻商人的头发、皇后面前、公里、豆干'), '遠處傳來聲音，年輕商人的頭髮、皇后面前、公里、豆干');
   assert.strictEqual(WG.parseBlock('{"events":[{"type":"item","name":"药草"}]}').events[0].name, '藥草');
 });
-t('換地點或隔天：沒提到的人離場，同伴留著；同一地點不動', function () {
-  var s = fresh(); s.place = '達利亞・市集'; ev(s, [{ type: 'npc', name: '灰袍男子' }, { type: 'npc', name: '瑟琳妲' }, { type: 'npc', name: '托爾芙', rel: '同伴' }, { type: 'scene', names: ['灰袍男子', '瑟琳妲', '托爾芙'] }]);
-  ev(s, [{ type: 'time', add: '10分鐘' }]); assert.strictEqual(s.scene.length, 3);
-  ev(s, [{ type: 'time', add: '1天' }, { type: 'rel', name: '瑟琳妲', rel: '相識' }]); assert.deepStrictEqual(s.scene, ['瑟琳妲', '托爾芙']);
-  ev(s, [{ type: 'go', place: '針葉林' }]); assert.deepStrictEqual(s.scene, ['托爾芙']);
+t('換地點或隔天：沒提到的人離場，同伴留著；同一地點不動；只靠時空列換地點也算', function () {
+  var s = fresh(); s.place = '達利亞・市集'; E.turn(s, [{ type: 'npc', name: '灰袍男子' }, { type: 'npc', name: '瑟琳妲' }, { type: 'npc', name: '托爾芙', rel: '同伴' }, { type: 'scene', names: ['灰袍男子', '瑟琳妲', '托爾芙'] }]);
+  E.turn(s, [{ type: 'time', add: '10分鐘' }]); E.header(s, '異世界第1天｜上午｜達利亞・市集｜晴'); assert.strictEqual(s.scene.length, 3);
+  E.turn(s, [{ type: 'time', add: '1小時' }, { type: 'rel', name: '瑟琳妲', rel: '相識' }]); E.header(s, '異世界第2天｜上午｜達利亞・市集｜晴'); assert.deepStrictEqual(s.scene, ['瑟琳妲', '托爾芙']);
+  E.header(s, '異世界第2天｜午後｜針葉林｜晴'); E.turn(s, [{ type: 'time', add: '3小時' }]); assert.deepStrictEqual(s.scene, ['托爾芙']);
 });
+t('輕傷十天沒再受傷會自然好', function () { var s = fresh(); E.turn(s, [{ type: 'hurt', lv: '輕傷' }]); E.turn(s, [{ type: 'time', add: '5天' }]); assert.strictEqual(s.hurt, '輕傷'); E.turn(s, [{ type: 'time', add: '6天' }]); assert.strictEqual(E.hurtIdx(s), 0); });
 t('時空列寫傍晚、經過時間走到夜晚：照時空列；早於回合開始的不倒退', function () {
   var s = fresh(); s.time.hh = 14; s.time.mm = 30; E.turn(s, [{ type: 'time', add: '5小時' }]); E.header(s, '異世界第1天｜傍晚｜市集｜晴'); assert.strictEqual(E.period(s.time.hh), '傍晚');
   E.turn(s, [{ type: 'time', add: '1小時' }]); E.header(s, '異世界第1天｜上午｜市集｜晴'); assert.notStrictEqual(E.period(s.time.hh), '上午');
@@ -175,5 +176,30 @@ t('AI 漏送大事時從原因推斷（Gemini Helium 實際輸出）；平常的
   s = fresh(); ev(s, [{ type: 'earn', coins: { 銅幣: 8 }, why: '賣黑狼毛皮' }, { type: 'stat', key: 'fame', n: 1, why: '公開使用卡式爐' }]); assert.strictEqual(s.rumor | 0, 0);
 });
 t('時空列寫「第4天～第35天」：取最後一天', function () { var s = fresh(); E.header(s, '異世界第4天～第35天｜上午～夜晚｜馬洛商會｜晴'); assert.strictEqual(E.timeLabel(s), '異世界第35天｜夜晚'); });
+t('先寫賣掉、後寫撿到（Gemini Helium 實際輸出）：東西不會留著，也不用確認', function () {
+  var s = fresh(); ev(s, [{ type: 'sell', name: '生鏽的雙手劍', price: 100000 }, { type: 'item', name: '生鏽的雙手劍' }, { type: 'item', name: '戒指' }]); assert.strictEqual(s.res.pt, 100000); assert.deepStrictEqual(s.items.map(function (i) { return i.name; }), ['戒指']); assert.strictEqual(s.pending.length, 0);
+});
+t('原創角色只寫了在場、沒寫資料：自動補身分年齡', function () { var s = fresh(); ev(s, [{ type: 'scene', names: ['瑟琳妲'] }]); assert.strictEqual(s.npcs['瑟琳妲'].age, '28'); });
+t('晚上開始、過了 240 小時，時空列寫上午：照時空列', function () { var s = fresh(); s.time.hh = 20; E.turn(s, [{ type: 'time', add: '240小時' }]); E.header(s, '異世界第11天｜上午｜旅館｜晴'); assert.strictEqual(E.timeLabel(s), '異世界第11天｜上午'); });
+t('去掉世界書條目編號（Gemini Helium 實際輸出）', function () { assert.strictEqual(WG.s2t('梅麗莎（C31）。她走來（見 E28、E30），編號（A12）不動'), '梅麗莎。她走來，編號（A12）不動'); });
+t('新人物的位置寫「王座上」「國王右側」也算在場', function () {
+  var s = fresh(); s.place = '王都・王宮謁見廳'; E.turn(s, [{ type: 'npc', name: '拉南', who: '國王', where: '王座上' }, { type: 'npc', name: '阿瑪蘭薩斯', who: '王妃', where: '國王右側' }, { type: 'npc', name: '某伯爵', who: '伯爵', where: '北方領地' }]);
+  assert.deepStrictEqual(s.scene, ['拉南', '阿瑪蘭薩斯']);
+});
+t('算帳過程寫進正文：不顯示，按鈕與前文留著', function () {
+  var r = WG.noLeak([{ k: 'st', t: 'x' }, { k: 'p', t: '你上了車。' }, { k: 'p', t: '(註：由於 wg 區塊需要精確計算)' }, { k: 'p', t: '時間過去一天。' }, { k: 'btn', t: '1' }]);
+  assert.deepStrictEqual(r.map(function (b) { return b.t; }), ['x', '你上了車。', '1']);
+});
+t('王命送到但 AI 沒寫 letter（V4 Flash 實際輸出）：照樣算送到、補上國王的信，只補一次', function () {
+  var s = fresh(); s.rumorFired = 1; E.turn(s, [{ type: 'time', add: '1小時' }]); assert.ok(!s.letterDone);
+  E.turn(s, [{ type: 'npc', name: '王使', who: '從王都來的傳令騎士' }, { type: 'stat', key: 'fame', n: 1, why: '王使當眾在市集遞交王命' }]);
+  assert.ok(s.letterDone); assert.strictEqual(s.items.filter(function (i) { return i.name === '國王的信'; }).length, 1);
+  s.items = []; E.turn(s, [{ type: 'lore', name: '王命期限與路程', text: 'x' }]); assert.strictEqual(s.items.length, 0);
+});
+t('只有時空列寫了新地點時，那裡的新人物也算在場', function () {
+  var s = fresh(); s.place = '達利亞城・城門內側'; E.turn(s, [{ type: 'npc', name: '衛兵隊長', who: '隊長', where: '衛兵駐所' }]); assert.strictEqual(s.scene.length, 0);
+  E.header(s, '異世界第5天｜上午｜達利亞・衛兵駐所牢房'); assert.deepStrictEqual(s.scene, ['衛兵隊長']);
+});
+t('舊存檔早就收過信：不再補一封', function () { var s = fresh(); s.rumorFired = 1; s.letterDone = true; E.turn(s, [{ type: 'time', add: '1小時' }]); assert.strictEqual(s.items.length, 0); });
 t('物品箱清單附給 AI', function () { var s = fresh(); ev(s, [{ type: 'item', name: '黑狼毛皮', n: 2 }]); var v = E.compact(s)['物品箱']; assert.strictEqual(v.replace(/\u200b/g, ''), '黑狼毛皮×2'); assert.ok(v.indexOf('黑狼') < 0); });
 console.log('\n全部通過：' + n + ' 項');

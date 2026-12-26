@@ -74,7 +74,8 @@ nodes.forEach(function(c){var t=c.textContent||'';if(t.indexOf(OPN)>=0)return;if
 var mm=c.closest('.message-item,[data-lt="message"]');if(mm&&isUser(mm))return;if(mm&&before(mm,W))return;if(mm&&w.all.indexOf(mm)<=F)return;
 var x=evInfo(c,mm),k=x.k,ko=evKeyOld(c,mm);if(seen[ko]&&!seen[k]){mark(k);sigPut(x)}if(seen[k]||wait[k])return;wait[k]=1;sigPut(x);send({t:'events',id:k,alt:ko,text:t,pu:mm?puOf(mm,w.all):''})})}
 /* 回溯／重說／改寫偵測（共用模組 LTRewind，正本在 xiuxian-panel）：events 帶 pu（前一則玩家訊息＋再前一則 AI 開頭的指紋），每秒算畫面上的指紋清單，穩定 3 秒才送 tl */
-function evNode(m){var a=[].slice.call(m.querySelectorAll('pre code,.wg-ev'));for(var i=0;i<a.length;i++){var c=a[i],t=c.textContent||'';if(t.indexOf(OPN)>=0)continue;if(RX.test(t)||((' '+(c.className||'')+' ').indexOf(' language-wg ')>=0&&/"type"\s*:/.test(t)))return c}return null}
+/* 一則回覆有兩個區塊時（AI 寫到一半重寫），以最後一個為準 */
+function evNode(m){var a=[].slice.call(m.querySelectorAll('pre code,.wg-ev'));for(var i=a.length-1;i>=0;i--){var c=a[i],t=c.textContent||'';if(t.indexOf(OPN)>=0)continue;if(RX.test(t)||((' '+(c.className||'')+' ').indexOf(' language-wg ')>=0&&/"type"\s*:/.test(t)))return c}return null}
 function evKeyOld(c,mm){var t=c.textContent||'',hd=mm?(mm.textContent||'').replace(/\s+/g,'').slice(0,160):'';return djb(t)+':'+t.length+':'+djb(hd)}
 /* 回覆的穩定指紋：事件內容＋正文裡的一段中文字。換模板、版面規則、markdown 或多出名字標籤時，用「這段中文字還在正文裡」認出是同一則回覆 */
 var SIGK='wg.embed.sig.v1',sigs=[];try{sigs=JSON.parse(lg(SIGK)||'[]')||[]}catch(e){sigs=[]}
