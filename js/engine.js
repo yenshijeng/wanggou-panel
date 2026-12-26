@@ -21,22 +21,36 @@ WG.engine = (function () {
   function dayNo(s) { return ord(s.time) - (s.t0 != null ? s.t0 : ord(s.time)) + 1; }
   var PERIOD = [['清晨', 5, 7], ['上午', 8, 10], ['正午', 11, 12], ['午後', 13, 16], ['傍晚', 17, 18], ['夜晚', 19, 22], ['深夜', 23, 4]];
   function period(h) { for (var i = 0; i < 6; i++) if (h >= PERIOD[i][1] && h <= PERIOD[i][2]) return PERIOD[i][0]; return '深夜'; }
-  /* 時空列「異世界第N天｜時段｜地點｜天氣」：以正文為準校正（往後最多 90 天、往前最多 1 天，差太多當作 AI 寫錯） */
-  function syncSt(s, line) {
+  /* 時空列「異世界第N天｜時段｜地點｜天氣」：時間只往前校正（AI 常把時空列寫成場景開頭，不能把 time 事件走過的時間拉回來），
+     最多 90 天，差太多當作 AI 寫錯。keepPlace：這回合有 go 事件，地點以事件為準 */
+  function syncSt(s, line, keepPlace) {
     var a = String(line || '').replace(/\u200b/g, '').split(/[｜|]/).map(function (x) { return x.trim(); }), ch = false;
-    var m = /第\s*(\d{1,5})\s*[天日]/.exec(a[0] || ''), pi = -1, i;
-    for (i = 1; i < a.length && pi < 0; i++) if (PERIOD.some(function (p) { return p[0] === a[i]; })) pi = i;
-    if (m) {
-      var df = +m[1] - dayNo(s);
-      if (df > 0 && df <= 90) { advance(s, df * 1440); ch = true; }
-      else if (df === -1) { s.time.d--; if (s.time.d < 1) { s.time.m--; if (s.time.m < 1) { s.time.m = 12; s.time.y--; } s.time.d = DIM[s.time.m - 1]; } ch = true; }
-      else if (df) pi = -1;
+    var pn = PERIOD.map(function (p) { return p[0]; }), m = /第\s*(\d{1,5})\s*[天日]/.exec(a[0] || ''), pi = -1, i;
+    for (i = 1; i < a.length && pi < 0; i++) if (pn.indexOf(a[i]) >= 0) pi = i;
+    var df = m ? +m[1] - dayNo(s) : 0;
+    if (df > 0 && df <= 90) { advance(s, df * 1440); s.time.hh = pi > 0 ? 0 : s.time.hh; ch = true; }
+    if (pi > 0 && df >= 0 && df <= 90 && a[pi] !== period(s.time.hh)) {
+      var h = PERIOD[pn.indexOf(a[pi])][1];
+      if (h > s.time.hh || (df > 0)) { s.time.hh = h; s.time.mm = 0; ch = true; }
     }
-    if (pi > 0 && a[pi] !== period(s.time.hh)) { s.time.hh = PERIOD.filter(function (p) { return p[0] === a[pi]; })[0][1]; s.time.mm = 0; ch = true; }
-    var base = 1; for (i = 1; i < a.length; i++) if (PERIOD.some(function (p) { return p[0] === a[i]; })) base = i + 1;
-    if (a[base] && a[base].slice(0, 30) !== s.place) { s.place = a[base].slice(0, 30); ch = true; }
-    if (a[base + 1] && a[base + 1].slice(0, 12) !== s.weather) { s.weather = a[base + 1].slice(0, 12); ch = true; }
+    var base = pi > 0 ? pi + 1 : 1, pl = (a[base] || '').slice(0, 30), w = (a[base + 1] || '').slice(0, 12);
+    if (pl && !keepPlace && pl !== s.place) { s.place = pl; ch = true; }
+    if (w && w !== s.weather) { s.weather = w; ch = true; }
     return ch;
+  }
+  /* 一回合的 AI 回覆：先套用事件、再用時空列校正。時空列已經先校正過的話，退回校正前的時間再來，免得同一段時間算兩次 */
+  function turn(s, events) {
+    var early = s.preT && s.preN === (s.turns | 0), go = (events || []).some(function (e) { return e && e.type === 'go' && e.place; });
+    if (early) s.time = s.preT; delete s.preT;
+    var r = apply(s, events); s.turns = (s.turns | 0) + 1; s.goN = go && !early ? s.turns : 0;   /* 這回合的時空列還沒來：來的時候地點以 go 為準 */
+    if (early && s.lastSt) syncSt(s, s.lastSt, go);
+    return r;
+  }
+  function header(s, line) {
+    if (!line || line === s.lastSt) return false;
+    s.lastSt = line; s.preT = JSON.parse(JSON.stringify(s.time)); s.preN = s.turns | 0;
+    syncSt(s, line, s.goN && s.goN === (s.turns | 0)); s.goN = 0;
+    return true;
   }
   function stamp(s) { var t = s.time; if (s.pack.calendar.dayMode) return '第' + dayNo(s) + '天'; return (s.pack.calendar.era || '') + t.y + '年' + t.m + '月' + t.d + '日'; }
   function log(s, text) { s.log.push({ t: stamp(s), s: text }); if (s.log.length > 200) s.log = s.log.slice(-200); }
@@ -261,6 +275,15 @@ WG.engine = (function () {
   function apply(s, events) {
     var notes = [], skipped = 0;
     if (s.phase !== 'play') return { msg: '', skipped: 0 };
+    /* 同一回合 buy 之後 AI 又用 item 寫一次「入手」：buy 已經入帳（或沒成交），這筆不重複加，只補說明 */
+    if (s.pack.wg) {
+      var bought = (events || []).filter(function (e) { return e && e.type === 'buy' && e.name; });
+      events = (events || []).filter(function (e) {
+        if (!e || e.type !== 'item') return true;
+        var b = bought.filter(function (x) { return str(x.name, 24) === str(e.name, 24); })[0]; if (!b) return true;
+        if (e.desc && !b.desc) b.desc = e.desc; return false;
+      });
+    }
     (events || []).forEach(function (e) {
       if (!e || !e.type || s.dead) return;
       var t = String(e.type);
@@ -394,6 +417,7 @@ WG.engine = (function () {
     var msg = notes.slice(0, 4).join('、');
     if (s.pending.length) msg += (msg ? '；' : '') + '有 ' + s.pending.length + ' 樣東西待收下';
     if (s.dead) msg = '角色死亡';
+    lockRel(s);
     return { msg: msg, skipped: skipped };
   }
 
@@ -404,6 +428,13 @@ WG.engine = (function () {
     if (p.kind === 'item') addItem(s, p.e); else addSkill(s, p.e);
   }
 
+
+  /* 家人、庇護者、孩童與未滿 18 歲的人物，關係不會變成戀人（AI 寫錯也擋下來） */
+  var NOLOVE = /阿納莫絲|安娜莫絲|莉莉絲|瑪麗|艾麗卡/;
+  function lockRel(s) {
+    if (!s.pack.wg) return;
+    Object.keys(s.npcs).forEach(function (n) { var v = s.npcs[n], a = parseInt(v.age, 10); if (v.rel === '戀人' && (NOLOVE.test(n) || (a && a < 18))) v.rel = '家人'; });
+  }
 
   /* ---------- 異世界網購：點數、硬幣、買賣、垃圾桶、隱藏傳聞 ---------- */
   function coinList() { return (window.WG && WG.COINS) || []; }
@@ -554,6 +585,8 @@ WG.engine = (function () {
       '錢包': coinList().filter(function (d) { return s.res[d.key]; }).map(function (d) { return zw(d.name) + ' ' + s.res[d.key]; }).join('、') || '沒有硬幣',
       '風聲': (s.stats.fame | 0) + '／5'
     };
+    /* 物品箱：讓 AI 知道有什麼能賣、能用（最多 40 種） */
+    if (s.items.length) o['物品箱'] = s.items.slice(-40).map(function (i) { return zw(i.name) + (i.n > 1 ? '×' + i.n : ''); }).join('、') + (s.items.length > 40 ? '…等 ' + s.items.length + ' 種' : '');
     if (p.look) o['外貌'] = p.look;
     if (s.hurt !== s.pack.hurt[0]) o['傷勢'] = s.hurt;
     if (s.dead) o['傷勢'] = '已死亡';
@@ -642,7 +675,7 @@ WG.engine = (function () {
     timeLabel: timeLabel, statLabel: statLabel, statDef: statDef, hurtIdx: hurtIdx, parseTime: parseTime, advance: advance,
     create: create, applyWorld: applyWorld, commitDraft: commitDraft, resetValues: resetValues,
     apply: apply, resolvePending: resolvePending, addItem: addItem, npc: npc, log: log, renameNpc: renameNpc,
-    createWG: createWG, consumed: consumed, syncSt: syncSt, dayNo: dayNo, period: period, fmt: fmt, trashItem: trashItem, coinPay: coinPay, trashRecover: trashRecover, trashEmpty: trashEmpty, rumorCount: rumorCount, coinWealth: coinWealth,
+    createWG: createWG, consumed: consumed, syncSt: syncSt, turn: turn, header: header, dayNo: dayNo, period: period, fmt: fmt, trashItem: trashItem, coinPay: coinPay, trashRecover: trashRecover, trashEmpty: trashEmpty, rumorCount: rumorCount, coinWealth: coinWealth,
     compact: compact, pool: pool, brief: brief, migrate: migrate, npcLine: npcLine, die: die
   };
 })();

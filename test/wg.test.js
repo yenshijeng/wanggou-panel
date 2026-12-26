@@ -72,14 +72,25 @@ t('存檔來回：JSON 序列化後傳聞與垃圾桶仍在', function () {
 t('天數跨月不跳號、睡一晚加一天', function () {
   var s = fresh(); for (var i = 2; i <= 400; i++) { ev(s, [{ type: 'time', add: '1日' }]); assert.strictEqual(E.dayNo(s), i); }
 });
-t('時空列校正：天數、時段、地點、天氣；差太多不採用', function () {
+t('時空列校正：天數、時段、地點、天氣；只往前、差太多不採用', function () {
   var s = fresh(); assert.ok(E.syncSt(s, '異世界第3天｜傍晚｜達利亞・市集邊緣｜小雨'));
   assert.strictEqual(E.timeLabel(s), '異世界第3天｜傍晚'); assert.strictEqual(s.place, '達利亞・市集邊緣'); assert.strictEqual(s.weather, '小雨');
-  E.syncSt(s, '異世界第2天｜深夜｜旅館｜晴'); assert.strictEqual(E.dayNo(s), 2);
-  E.syncSt(s, '異世界第900天｜上午｜旅館｜晴'); assert.strictEqual(E.dayNo(s), 2); assert.strictEqual(E.period(s.time.hh), '深夜');
-  assert.strictEqual(E.syncSt(s, '異世界第2天｜深夜｜旅館｜晴'), false, '沒變就不存檔');
+  E.syncSt(s, '異世界第2天｜深夜｜旅館｜晴'); assert.strictEqual(E.timeLabel(s), '異世界第3天｜傍晚'); assert.strictEqual(s.place, '旅館');
+  E.syncSt(s, '異世界第900天｜上午｜旅館｜晴'); assert.strictEqual(E.dayNo(s), 3);
+  E.syncSt(s, '異世界第4天｜清晨｜旅館｜晴'); assert.strictEqual(E.timeLabel(s), '異世界第4天｜清晨');
 });
-t('每月一號往回一天', function () { var s = fresh(); E.syncSt(s, '異世界第31天｜上午｜林｜晴'); E.syncSt(s, '異世界第30天｜深夜｜林｜晴'); assert.strictEqual(E.dayNo(s), 30); });
+t('時空列先到或事件先到，結果一樣，不會算兩次', function () {
+  var H = '異世界第2天｜上午｜達利亞・市集｜晴', ev1 = [{ type: 'time', add: '20小時' }];
+  var a = fresh(); E.header(a, H); E.turn(a, ev1); var b = fresh(); E.turn(b, ev1); E.header(b, H);
+  assert.strictEqual(E.timeLabel(a), '異世界第2天｜上午'); assert.strictEqual(E.timeLabel(b), E.timeLabel(a)); assert.strictEqual(a.place, b.place); assert.deepStrictEqual(a.time, b.time);
+  /* 時空列寫場景開頭（上午），事件過了 4 小時：留在午後，不拉回上午 */
+  E.header(a, '異世界第2天｜上午｜達利亞・商業公會｜晴'); E.turn(a, [{ type: 'time', add: '6小時' }]); assert.strictEqual(E.timeLabel(a), '異世界第2天｜午後');
+});
+t('有 go 事件時地點以事件為準，下一回合照時空列', function () {
+  var s = fresh(); E.header(s, '異世界第1天｜上午｜針葉林空地外緣｜晴'); E.turn(s, [{ type: 'go', place: '達利亞' }]); assert.strictEqual(s.place, '達利亞');
+  E.header(s, '異世界第1天｜午後｜旅館｜晴'); assert.strictEqual(s.place, '旅館');
+  var q = fresh(); E.turn(q, [{ type: 'go', place: '達利亞' }]); E.header(q, '異世界第1天｜上午｜針葉林空地外緣｜晴'); assert.strictEqual(q.place, '達利亞');
+});
 t('一次買一百件以上', function () { var s = fresh(); s.res.pt = 99999; ev(s, [{ type: 'buy', name: '白盤子', n: 300, price: 30000 }]); assert.strictEqual(s.items[0].n, 300); });
 t('價格寫成字串也認；沒寫價格不成交', function () {
   var s = fresh(); s.res.pt = 5000; ev(s, [{ type: 'buy', name: '鍋', price: '3,000 pt' }]); assert.strictEqual(s.res.pt, 2000);
@@ -112,4 +123,14 @@ t('附給 AI 的狀態：硬幣名、不在場人物不會觸發世界書；在�
 t('王命：AI 忘了回報也最多附 6 回合', function () {
   var s = fresh(); [1, 2, 3, 4, 5].forEach(function (i) { ev(s, [{ type: 'rumor', id: i }]); }); for (var i = 0; i < 6; i++) { assert.ok(E.compact(s)['王命']); E.consumed(s); } assert.ok(!E.compact(s)['王命']);
 });
+t('關係：阿納莫絲、莉莉絲、未成年不會變戀人；成年人可以', function () {
+  var s = fresh(); ev(s, [{ type: 'npc', name: '阿納莫絲', age: 19, rel: '戀人' }, { type: 'npc', name: '路人', age: '16歲' }, { type: 'rel', name: '路人', rel: '戀人' }, { type: 'npc', name: '瑟琳妲', age: 28 }, { type: 'rel', name: '瑟琳妲', rel: '戀人' }]);
+  assert.deepStrictEqual([s.npcs['阿納莫絲'].rel, s.npcs['路人'].rel, s.npcs['瑟琳妲'].rel], ['家人', '家人', '戀人']);
+});
+t('買了又寫一次入手（DS V4 Flash 實際輸出）：不重複加；沒成交也不會憑空得到', function () {
+  var s = fresh(); s.res.pt = 5000; ev(s, [{ type: 'buy', name: '素色白盤', n: 20, price: 3000 }, { type: 'use', name: '素色白盤', n: 3 }, { type: 'item', name: '素色白盤', n: 17, desc: '白瓷盤' }]);
+  assert.strictEqual(s.items[0].n, 17); assert.strictEqual(s.items[0].desc, '白瓷盤');
+  ev(s, [{ type: 'buy', name: '發電機', price: 99999 }, { type: 'item', name: '發電機' }]); assert.strictEqual(s.items.length, 1);
+});
+t('物品箱清單附給 AI', function () { var s = fresh(); ev(s, [{ type: 'item', name: '黑狼毛皮', n: 2 }]); var v = E.compact(s)['物品箱']; assert.strictEqual(v.replace(/\u200b/g, ''), '黑狼毛皮×2'); assert.ok(v.indexOf('黑狼') < 0); });
 console.log('\n全部通過：' + n + ' 項');

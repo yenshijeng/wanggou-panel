@@ -2,7 +2,7 @@
 LunaTalk 卡《中年男的異世界網購生活：從零開始的香格里拉》的全畫面面板。分支自 sim-panel（萬界），存檔代號 `wg`，與萬界不共用。
 
 - 直接開網址＝展示模式：https://yenshijeng.github.io/wanggou-panel/
-- 版面規則：`node tools/build-rules.js` → `loader/rules.json`（貼到卡片；開場白要放 `[[WG_PANEL]]`，並保留「你的轉生登記還沒有填」這句，載入器靠它認開場白）
+- 版面規則：`node tools/build-rules.js` → `loader/rules.json`（寫進卡片的版面規則，mountTrigger 填 `[[WG_PANEL]]`、mountLayer 填 under；開場白要保留「你的轉生登記還沒有填」這句，載入器靠它認開場白）
 - 改版：改 `index.html` 裡的 `?v=`，push 後約 10 分鐘內生效
 
 | 檔案 | 內容 |

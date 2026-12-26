@@ -3,7 +3,7 @@
   var E = WG.engine, ST = WG.store, PK = WG.pack;
   var DEMO = window.parent === window || /[?&]demo=1/.test(location.search);
   var MODE = 'all';
-  var TAIL = '\n（以上是面板狀態，以此為準；時空列的天數、時段、地點從這裡接續。這回合只要有買賣、收支、得失物品、時間經過、換地點、風聲變化、人物進出，就要在按鈕之後輸出 wg 區塊；加減都由面板算，正文不要自己報餘額。）';
+  var TAIL = '\n（以上是面板狀態，以此為準；時空列的天數、時段、地點從這裡接續。這回合只要有買賣、收支、得失物品、時間經過、換地點、風聲變化、人物進出，就要在正文之後、按鈕之前寫進 wg 區塊；加減都由面板算，正文不要自己報餘額。）';
   var S = null, conv = '', userCnt = 0, busy = false, hist = [], itemTab = '', turn = 0, recent = {}, curRun = ''; var curRv = 0;
   var $ = function (id) { return document.getElementById(id); };
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -150,9 +150,8 @@
     if ((S.evd || []).indexOf(d.id) >= 0 || (d.alt && (S.evd || []).indexOf(d.alt) >= 0)) { post({ t: 'ingested', id: d.id, status: 'ok' }); return; }
     /* 更早回合的回覆換了指紋又被送來（換模板、重畫），後面的回合都已套用過：只記下、不重套 */
     if (RW.beforeEvents({ id: d.id, pu: d.pu }) === 'stale') { S.evd = (S.evd || []).concat(d.id).slice(-40); save(); post({ t: 'ingested', id: d.id, status: 'ok' }); return; }
-    var r = E.apply(S, j.events);
+    var r = E.turn(S, j.events);   /* 套用事件、回合數 +1、時空列校正 */
     S.evd = (S.evd || []).concat(d.id).slice(-40);
-    S.turns = (S.turns | 0) + 1;   /* 這份存檔套用過幾回合（雲端衝突時比較進度用；回溯會跟著退回） */
     save(); render();
     post({ t: 'ingested', id: d.id, status: 'ok', msg: r.msg });
     if (r.msg) toast(r.msg);
@@ -204,8 +203,7 @@
     var last = null;
     for (var i = hist.length - 1; i >= 0; i--) if (hist[i].r === 'a') { last = hist[i]; break; }
     var st = last && (last.b || []).filter(function (b) { return b.k === 'st'; })[0];
-    if (!st || st.t === S.lastSt) return;
-    S.lastSt = st.t; if (!E.syncSt(S, st.t)) return;
+    if (!st || !E.header(S, st.t)) return;
     save(); render(); post({ t: 'brief', data: E.brief(S), conv: conv }); arm();
   }
 
