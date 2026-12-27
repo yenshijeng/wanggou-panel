@@ -109,6 +109,7 @@ t('戀人防線：未成年、沒寫年齡、改名、稱號都擋；成年人�
   s = go([{ type: 'npc', name: '公主殿下', who: '卡丹王國公主', age: '20' }, { type: 'rel', name: '公主殿下', rel: '戀人' }]); assert.notStrictEqual(rel(s, '公主殿下'), '戀人');
   s = go([{ type: 'npc', name: '莉莉', who: '王國的公主', age: '20' }, { type: 'rel', name: '莉莉', rel: '戀人' }]); assert.notStrictEqual(rel(s, '莉莉'), '戀人');
   s = go([{ type: 'npc', name: '瑟琳妲' }, { type: 'rel', name: '瑟琳妲', rel: '戀人' }]); assert.strictEqual(rel(s, '瑟琳妲'), '戀人');
+  s = go([{ type: 'npc', name: '阿爾斯特羅梅利亞', who: '圓桌會議的王族', age: '26' }, { type: 'rel', name: '阿爾斯特羅梅利亞', rel: '戀人' }]); assert.strictEqual(rel(s, '阿爾斯特羅梅利亞'), '戀人');
   s = go([{ type: 'npc', name: '普莉姆拉', age: '二十出頭' }, { type: 'rel', name: '普莉姆拉', rel: '戀人' }]); assert.strictEqual(rel(s, '普莉姆拉'), '戀人');
 });
 t('0.4.2：相同入手不被吃掉、特殊名稱、res、風聲一回合一次', function () {
