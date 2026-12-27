@@ -10,11 +10,12 @@
   function num(v, d) { v = Number(v); return isFinite(v) ? v : (d || 0); }
 
   /* ---------- 通訊 ---------- */
-  function post(m) { if (DEMO) return demoHandle(m); try { parent.postMessage(Object.assign({ lt: 1 }, m), '*'); } catch (e) {} }
+  function post(m) { if (m.t === 'brief' && m.data) m.hz = JSON.parse(WG.t2s(JSON.stringify(m.data))); if (DEMO) return demoHandle(m); try { parent.postMessage(Object.assign({ lt: 1 }, m), '*'); } catch (e) {} }
   window.addEventListener('message', function (e) {
     var d = e.data; if (!d || d.lt !== 1) return;
     if (d.t === 'hist') { hist = d.items || []; hist.forEach(function (h) { if (h.r === 'a' && h.b) h.b = WG.noLeak(h.b); }); renderStream(); setBusy(!!d.busy); if (!d.busy) { stPlace(); clearTimeout(fmtT); fmtT = setTimeout(fmtCheck, 2500); } }
     else if (d.t === 'busy') setBusy(!!d.on);
+    else if (d.t === 'loc') WG.zh.site(d.v);
     else if (typeof d.t === 'string' && d.t.indexOf('model:') === 0 && window.LTModelUI) { LTModelUI.handle(d); cfModelTxt(); }
     else if (d.t === 'conv') { curRv = d.rv | 0; onConv(d.id || '', d.u | 0, d.run || '', d.bak || '', d.role || '', d.cloud || ''); }
     else if (d.t === 'events') onEvents(d);
@@ -181,6 +182,7 @@
     t = String(t || '').trim(); if (!t || busy) return;
     if (!S) { openCreate(); return; }
     if (S.dead) { checkEnd(); return; }
+    if (WG.zh.on || WG.isHans(t)) { zhNames(); t = WG.toHant(t); }   /* 世界書關鍵字和物品名都是繁體 */
     post({ t: 'fill', text: t, send: true, keep: true });
     $('input').value = '';
   }
@@ -188,7 +190,9 @@
   $('input').addEventListener('keydown', function (e) {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendText(this.value); }
   });
+  function zhNames() { if (S) WG.zhNames([].concat((S.items || []).map(function (x) { return x.name; }), (S.trash || []).map(function (x) { return x.name; }), Object.keys(S.npcs || {}), (S.npcs && S.npcs.map ? S.npcs.map(function (x) { return x.name; }) : []), S.scene || [], [S.place || '', (S.player || {}).name || '']).filter(Boolean)); }
   function draft(t, back) {
+    if (WG.zh.on) t = WG.t2s(t);
     var i = $('input'); $('app').dataset.m = 'mid'; [].forEach.call($('mtabs').children, function (x) { x.classList.toggle('on', x.dataset.m === 'mid'); });
     i.value = t; i.focus(); i.setSelectionRange(t.length - (back || 0), t.length - (back || 0));
   }
@@ -221,7 +225,7 @@
     var last = null;
     for (var i = hist.length - 1; i >= 0; i--) if (hist[i].r === 'a') { last = hist[i]; break; }
     var st = last && (last.b || []).filter(function (b) { return b.k === 'st'; }).pop();   /* 一則回覆跨了兩幕：以最後一條為準 */
-    if (!st || !E.header(S, WG.s2t(st.t))) return;
+    if (!st || !E.header(S, WG.fixZh(st.t))) return;
     save(); render(); post({ t: 'brief', data: E.brief(S), conv: conv }); arm();
   }
 
@@ -278,7 +282,7 @@
   var CJK = '[㐀-鿿　-〿＀-￯]';
   var FW = { ',': '，', '?': '？', '!': '！', ':': '：', ';': '；' };
   function fw(s) {
-    return WG.s2t(s).replace(new RegExp('(' + CJK + ')\\s*([,?!:;])|([,?!:;])\\s*(?=' + CJK + ')', 'g'), function (m, a, p1, p2) { return a ? a + FW[p1] : FW[p2]; });
+    return WG.fixZh(s).replace(new RegExp('(' + CJK + ')\\s*([,?!:;])|([,?!:;])\\s*(?=' + CJK + ')', 'g'), function (m, a, p1, p2) { return a ? a + FW[p1] : FW[p2]; });
   }
   /* 場景圖：地點換了（或時段換成黃昏、夜晚）才放一張，同一個地方連續幾回合不重複 */
   var scPrev = '';
@@ -577,6 +581,8 @@
   var lenMem = '';
   function lenSel() { var v = S && S.len || lenMem; if (!v) try { v = localStorage.getItem('wg-len'); } catch (e) {} return WG.lenOf(v); }
   function lenSet(v) { lenMem = v = WG.lenOf(v); try { localStorage.setItem('wg-len', v); } catch (e) {} if (S) { S.len = v; save(); } arm(); }
+  function zhHtml() { return '<span class="lenseg notr">' + [['auto', WG.zh.on ? '跟着网站' : '跟著網站'], ['hant', '繁體'], ['hans', '简体']].map(function (x) { return '<button type="button" class="btn sm' + (WG.zh.pref() === x[0] ? ' on' : '') + '" data-zh="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</span>'; }
+  function zhBind(el) { if (el) el.onclick = function (e) { var b = e.target.closest('[data-zh]'); if (!b) return; WG.zh.set(b.dataset.zh); el.innerHTML = zhHtml(); }; }
   function lenHtml() { var c = lenSel(); return '<span class="lenseg">' + Object.keys(WG.LEN).map(function (k) { return '<button type="button" class="btn sm' + (k === c ? ' on' : '') + '" data-len="' + k + '" aria-pressed="' + (k === c) + '">' + k + '<small> ' + (/約 \d+/.exec(WG.LEN[k]) || [''])[0] + ' 字</small></button>'; }).join('') + '</span>'; }
   /* 實測風險：選「長」又用容易替玩家行動的模型時提醒 */
   function lenRisk() { var m = window.LTModelUI && LTModelUI.current() || ''; return lenSel() === '長' && /helium|極光|sonnet\s*4\.5/i.test(m) ? '提醒：目前的模型選「長」時，實測會替你講話、付錢或買東西。想自己決定每一步，建議改「中」或換 V4 Flash。' : ''; }
@@ -610,6 +616,7 @@
       '<div id="mCloud" class="cloud"></div>' +
       '<p><label class="ck"><input type="checkbox" id="mBtn"' + (btnSend() ? ' checked' : '') + '> 劇情選項按了直接送出（不勾：先填進輸入框，可以改了再送）</label></p>' +
       '<div class="lenrow"><b>正文篇幅</b> <span id="mLen">' + lenHtml() + '</span><p class="small">這是目標字數，實際長短依 AI 模型而定。選「長」時，有些模型（極光、Claude Sonnet 4.5）可能替你講話、付錢或買東西。</p></div>' +
+      '<div class="lenrow"><b>文字</b> <span id="mZh">' + zhHtml() + '</span><p class="small">只換畫面上的字，存檔不變。用簡體輸入也可以，送出時會自動換成繁體。</p></div>' +
       '<div class="lenrow"><label class="ck"><input type="checkbox" id="mSc"' + (S && S.opt && S.opt.noSc ? '' : ' checked') + '> 劇情裡顯示場景圖</label></div>' +
       '<p><button class="btn" id="mOld">找回先前的角色</button></p>' +
       '<p><button class="btn" id="mReset" style="border-color:var(--red);color:var(--red)">刪除這個對話的角色，重新登記</button></p>');
@@ -632,7 +639,7 @@
     };
     $('mUp').onclick = function () { $('mFile').click(); };
     $('mFile').onchange = function () { var f = this.files && this.files[0]; if (!f) return; var r = new FileReader(); r.onload = function () { $('mCode').value = String(r.result || '').trim(); doImp(r.result); }; r.readAsText(f); this.value = ''; };
-    $('mOld').onclick = openOld; lenBind($('mLen'));
+    $('mOld').onclick = openOld; lenBind($('mLen')); zhBind($('mZh'));
     $('mSc').onchange = function () { if (!S) return; S.opt = S.opt || {}; if (this.checked) delete S.opt.noSc; else S.opt.noSc = 1; save(); renderStream(); };
     $('mBtn').onchange = function () { try { localStorage.setItem('wg-btnsend', this.checked ? '1' : '0'); } catch (e) {} toast(this.checked ? '選項按了直接送出' : '選項會先填進輸入框'); };
     $('mReset').onclick = function () {
@@ -1008,7 +1015,7 @@
       WG.JOBS.map(function (j) { return '<button type="button" data-job="' + j.name + '"' + (cf.job === j.name ? ' class="on"' : '') + '><b>' + j.name + '</b><span>◎ ' + j.good + '</span><span class="bad">△ ' + j.bad + '</span></button>'; }).join('') +
       '<button type="button" data-job="自訂"' + (cf.job === '自訂' ? ' class="on"' : '') + '><b>自訂</b><span>自己寫，擅長與不擅長由 AI 依常識判斷</span></button></div>' +
       '<input id="cfCustom" maxlength="40" value="' + esc(cf.custom) + '" placeholder="例：便利商店店長，二十年夜班"' + (cf.job === '自訂' ? '' : ' hidden') + '></div></div><div class="rg-c">' +
-      (window.LTModelUI ? '<div class="fld"><label>AI 模型 <small>（之後也能在頂欄換）</small></label><button class="btn sm" id="cfModel" type="button"></button></div>' : '') +
+      '<div class="row2">' + (window.LTModelUI ? '<div class="fld"><label>AI 模型 <small>（之後也能在頂欄換）</small></label><button class="btn sm" id="cfModel" type="button"></button></div>' : '') + '<div class="fld"><label>文字 <small>（之後能在 ☰ 換）</small></label><span id="cfZh">' + zhHtml() + '</span></div></div>' +
       '<div class="fld"><label>正文篇幅 <small>（之後能在 ☰ 換）</small></label><span id="cfLen">' + lenHtml() + '</span></div></div></div>' +
       '<div class="nav"><button class="btn" data-a="min">回聊天</button><button class="btn pri" id="cfGo">確認，開始異世界生活</button></div></div>', true);
     $('cfPics').onclick = function (e) { var b = e.target.closest('[data-pic]'); if (!b) return; cf.pic = b.dataset.pic; [].forEach.call(this.children, function (x) { x.classList.toggle('on', x === b); }); };
@@ -1019,7 +1026,7 @@
       $('cfCustom').hidden = cf.job !== '自訂'; if (cf.job === '自訂') $('cfCustom').focus();
     };
     if ($('cfCloud')) $('cfCloud').onclick = function () { keepForm(); openCloudPick(openCreate); };
-    lenBind($('cfLen'), true);
+    lenBind($('cfLen'), true); zhBind($('cfZh'));
     if ($('cfModel')) { cfModelTxt(); $('cfModel').onclick = function () { LTModelUI.open(); }; }
     $('cfGo').onclick = function () {
       keepForm();

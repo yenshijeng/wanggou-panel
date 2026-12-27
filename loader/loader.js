@@ -28,18 +28,21 @@ var CSS='#wg-root{position:fixed;z-index:9999;left:0;top:0;width:100%;height:100
 function inputEl(){var a=[].slice.call(document.querySelectorAll('textarea.uni-textarea-textarea'));return a.filter(function(el){return el.offsetParent!==null||el.getClientRects().length>0})[0]||a[0]||null}
 /* 原生聊天精簡狀態卡：面板存的最新狀態；只在縮成浮動鈕時顯示 */
 var brief=null,bOpen=lg(BUIK)!=='off';try{brief=JSON.parse(lg(BRK)||'null')}catch(e){brief=null}
+/* 網站的介面語言：面板跟著換繁簡（字表在面板的 js/zh.js；這裡只有載入器自己的幾個字） */
+function loc(){return lg('UNI_LOCALE')||document.documentElement.lang||''}
+var locSent='',ZP='載载來来網网連连線线較较試试無无場场務务狀状這这擇择';function Z(s){if(!/^zh(-hans|-cn)?$/i.test(loc()))return s;return s.replace(/[\u4e00-\u9fff]/g,function(c){var i=ZP.indexOf(c);return i>=0&&i%2===0?ZP.charAt(i+1):c})}
 function besc(t){return String(t==null?'':t).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
 function bcard(){if(!root)return;var c=root.querySelector('.wg-card'),tg=root.querySelector('.wg-tog');
 var d=brief&&brief.data,cv=(stick&&stick.id)||convId(),ok=!!d&&!open&&!!cv&&brief.conv===cv&&(!brief.role||brief.role===ROLE);
 if(!ok){if(c)c.style.display='none';if(tg)tg.style.display='none';return}
 if(!bOpen){if(c)c.style.display='none';if(tg){tg.style.display='block'}return}
-if(tg)tg.style.display='none';
+if(tg)tg.style.display='none';var hurt=d.hurt;if(brief.hz&&Z('無')!=='無')d=brief.hz;
 if(c){c.style.display='block';c.innerHTML='<div class="sc-h"><b>'+besc(d.name)+'</b><button class="sc-x" data-b="off">✕</button></div>'+
 '<div>'+besc(d.time)+'</div><div>📍 '+besc(d.place)+'</div>'+
 '<div class="sc-r">'+besc((d.res||[]).concat(d.stats||[]).join('｜'))+'</div>'+
-'<div'+(d.hurt&&d.hurt!=='無'?' class="sc-hurt"':'')+'>❤ '+besc(d.hurt==='無'?'健康':d.hurt)+'</div>'+
-((d.scene||[]).length?'<div><b>在場</b> '+besc(d.scene.join('、'))+'</div>':'')+
-((d.quests||[]).length?'<div><b>任務</b> '+besc(d.quests.join('、'))+'</div>':'')}}
+'<div'+(hurt&&hurt!=='無'?' class="sc-hurt"':'')+'>❤ '+besc(hurt==='無'?'健康':d.hurt)+'</div>'+
+((d.scene||[]).length?'<div><b>'+Z('在場')+'</b> '+besc(d.scene.join('、'))+'</div>':'')+
+((d.quests||[]).length?'<div><b>'+Z('任務')+'</b> '+besc(d.quests.join('、'))+'</div>':'')}}
 function ui(){if(!root)return;root.className=open?'':'wg-min';
 if(frame)frame.style.display=open?'block':'none';
 var fab=root.querySelector('.wg-fab'),sec=waiting?Math.floor((Date.now()-wStart)/1000):0;
@@ -49,7 +52,7 @@ function wOff(){if(!waiting)return;waiting=false;ui();send({t:'busy',on:false});
 function setOpen(v){open=v;ls(UIK,v?'open':'min');ui();if(v)watch()}
 /* 面板頁載不出來（例如網路擋住 github.io）時，不能讓玩家卡在一片空白：顯示說明＋回聊天 */
 var wdT=0,failEl=null;function watch(){clearTimeout(wdT);if(ready)return;wdT=setTimeout(function(){if(ready||!open||!root)return;
-if(!failEl){failEl=document.createElement('div');failEl.className='wg-fail';failEl.innerHTML='面板載入不出來。<br>可能是網路連不到 github.io（面板放在那裡），或連線較慢。<br><button data-f="retry">重試</button><button data-f="back">回聊天</button>';root.appendChild(failEl)}
+if(!failEl){failEl=document.createElement('div');failEl.className='wg-fail';failEl.innerHTML=Z('面板載入不出來。<br>可能是網路連不到 github.io（面板放在那裡），或連線較慢。<br><button data-f="retry">重試</button><button data-f="back">回聊天</button>');root.appendChild(failEl)}
 failEl.style.display='block'},12000)}
 function failHide(){clearTimeout(wdT);if(failEl)failEl.style.display='none'}
 function send(m){try{frame.contentWindow.postMessage(Object.assign({lt:1},m),'*')}catch(e){}}
@@ -80,7 +83,7 @@ function evKeyOld(c,mm){var t=c.textContent||'',hd=mm?(mm.textContent||'').repla
 /* 回覆的穩定指紋：事件內容＋正文裡的一段中文字。換模板、版面規則、markdown 或多出名字標籤時，用「這段中文字還在正文裡」認出是同一則回覆 */
 var SIGK='wg.embed.sig.v1',sigs=[];try{sigs=JSON.parse(lg(SIGK)||'[]')||[]}catch(e){sigs=[]}
 /* 正文容器：電腦版 .message-bubble，手機版 .msg-content-wrap（手機版外層還有卡名與按鈕文字） */
-var TBAR='複製重新生成'+'上下文用量';function bodyEl(m){return m.querySelector('.message-bubble')||m.querySelector('.msg-content-wrap')||m}
+var TBAR='複製重新生成'+'上下文用量'+'复制';function bodyEl(m){return m.querySelector('.message-bubble')||m.querySelector('.msg-content-wrap')||m}
 /* 看得見的文字。手機版不在畫面上的訊息 innerText 是空字串（content-visibility:auto），所以自己走訪節點：略過隱藏的元素，區塊之間換行。內容沒變就用上次的結果 */
 var vtC=new WeakMap();function vtxt(el){var raw=el.textContent||'',h=vtC.get(el);if(h&&h[0]===raw)return h[1];var t='';(function w(n){if(n.nodeType===3){t+=n.nodeValue;return}if(n.nodeType!==1)return;var g=n.tagName;if(g==='BR'){t+='\n';return}if(g==='SCRIPT'||g==='STYLE')return;var d=window.getComputedStyle(n).display;if(d==='none')return;var k=d!=='contents'&&d.indexOf('inline')!==0;if(k)t+='\n';for(var c=n.firstChild;c;c=c.nextSibling)w(c);if(k)t+='\n'})(el);t=t.replace(/[ \t]*\n\s*/g,'\n').trim();vtC.set(el,[raw,t]);return t}
 function cjkAll(m,skip,whole){if(!m)return '';var b=whole?(m.querySelector('.message-bubble')||m):bodyEl(m),t='';(function w(n){if(n===skip)return;if(n.nodeType===3){t+=n.nodeValue;return}if(n.nodeType!==1)return;if(n.matches&&n.matches('pre,.wg-ev,.thinking-panel,.message-actions,.action-buttons'))return;for(var c=n.firstChild;c;c=c.nextSibling)w(c)})(b);return (t.match(/[\u3400-\u9fff]/g)||[]).join('')}
@@ -122,9 +125,10 @@ function vis(a){var on=a.some(function(e){return e.getClientRects().length>0});r
 function msgs(sel){return vis([].slice.call(document.querySelectorAll(sel)).filter(function(m){return !root.contains(m)}))}
 function isUser(m){return m.classList.contains('is-user')||m.getAttribute('data-lt-role')==='user'}
 /* 開場白：同一對話裡重新開始時，舊的一輪留在畫面上，只取最後一則開場白之後；run 是開場白前一則訊息的雜湊，沒有就空字串 */
-var WELK='你的轉生登記'+'還沒有填';
+var WELK='你的轉生登記'+'還沒有填',WELS='你的转生登记'+'还没有填';
 function allMsgs(){var all=[].slice.call(document.querySelectorAll('.message-item,[data-lt="message"]')).filter(function(m){return !root.contains(m)&&!m.classList.contains('is-system-only')&&!m.classList.contains('summary-message')});return vis(all.filter(function(m){return !all.some(function(o){return o!==m&&o.contains(m)})}))}
-function welc(){var all=allMsgs(),i=-1;for(var j=all.length-1;j>=0;j--){var m=all[j];if(!isUser(m)&&(bodyEl(m).textContent||'').indexOf(WELK)>=0){i=j;break}}
+function wel(t){return t.indexOf(WELK)>=0||t.indexOf(WELS)>=0}
+function welc(){var all=allMsgs(),i=-1;for(var j=all.length-1;j>=0;j--){var m=all[j];if(!isUser(m)&&wel(bodyEl(m).textContent||'')){i=j;break}}
 var run='';if(i>0){var pv=all[i-1];run=String(djb(vtxt(bodyEl(pv)).replace(/\s+/g,'').slice(0,300)))}return {all:all,i:i,el:i>=0?all[i]:null,run:run}}
 function before(m,w){return !!(w&&m&&m!==w&&(m.compareDocumentPosition(w)&Node.DOCUMENT_POSITION_FOLLOWING))}
 function userText(m){var t=vtxt(bodyEl(m)),i=t.indexOf(OPN);if(i>=0)t=t.slice(0,i);i=t.indexOf(TAILK);if(i>=0)t=t.slice(0,i);return t.replace(/🧭\s*已附面板狀態/g,'').trim()}
@@ -156,10 +160,10 @@ var cvLast=null,cvPrev='',cvN=0,autoK='',shut=0;function convWatch(force){if(!re
 function mpage(){return !!(window.LTModel&&LTModel.busyPage())||location.pathname.indexOf('modelSelect')>=0}
 function onMsg(e){var d=e.data;if(!d||d.lt!==1||!frame||e.source!==frame.contentWindow)return;
 if(typeof d.t==='string'&&d.t.indexOf('model:')===0){if(window.LTModel)LTModel.handle(d);else send({t:d.t==='model:pick'?'model:res':d.t,ok:false,err:'模型切換模組還沒載入，請稍後再試'});return}
-if(d.t==='hello'){ready=true;failHide();cvLast=null;histSig='';tlSent='';setTimeout(function(){if(window.LTModel)LTModel.handle({t:'model:cur?'})},800);setTimeout(histScan,300);setTimeout(function(){convWatch(true)},1200)}
+if(d.t==='hello'){ready=true;locSent=loc();send({t:'loc',v:locSent});failHide();cvLast=null;histSig='';tlSent='';setTimeout(function(){if(window.LTModel)LTModel.handle({t:'model:cur?'})},800);setTimeout(histScan,300);setTimeout(function(){convWatch(true)},1200)}
 else if(d.t==='min'){shut=Date.now();setOpen(false)}
 else if(d.t==='open')setOpen(true);
-else if(d.t==='brief'){brief={conv:d.conv||'',role:ROLE||'',data:d.data||null};ls(BRK,JSON.stringify(brief));bcard()}
+else if(d.t==='brief'){brief={conv:d.conv||'',role:ROLE||'',data:d.data||null,hz:d.hz||null};ls(BRK,JSON.stringify(brief));bcard()}
 else if(d.t==='skipold')skipOld();
 else if(d.t==='bak')bakPut(d.conv,d.code);
 else if(d.t==='cloud'){if(d.code)ls('wg.cloud.code',d.code);else try{localStorage.removeItem('wg.cloud.code')}catch(e){}}
@@ -174,12 +178,12 @@ if(!im.length)return;clearInterval(t);var i=im[im.length-1],h=i.getAttribute('on
 function dispose(){if(gone)return;gone=true;try{var ld=document.getElementById('wg-ld');if(ld)ld.remove()}catch(e){}clearInterval(timer);window.removeEventListener('message',onMsg);armed=null;try{if(L0&&L0.beforeSend)L0.beforeSend(null)}catch(e){}try{root&&root.remove()}catch(e){}if(window.WGP&&window.WGP.dispose===dispose)delete window.WGP}
 var st=document.createElement('style');st.textContent=CSS;document.head.appendChild(st);
 root=document.createElement('div');root.id='wg-root';
-root.innerHTML='<div class="wg-card" style="display:none"></div><button class="wg-tog" data-b="on" style="display:none">狀態 ▴</button><button class="wg-fab" data-a="open"></button>';
-frame=document.createElement('iframe');frame.setAttribute('title','wg-panel');frame.setAttribute('allow','clipboard-write');frame.src=URL_+(URL_.indexOf('?')<0?'?':'&')+'_='+Date.now();
+root.innerHTML='<div class="wg-card" style="display:none"></div><button class="wg-tog" data-b="on" style="display:none">'+Z('狀態')+' ▴</button><button class="wg-fab" data-a="open"></button>';
+frame=document.createElement('iframe');frame.setAttribute('title','wg-panel');frame.setAttribute('allow','clipboard-write');frame.src=URL_+(URL_.indexOf('?')<0?'?':'&')+'_='+Date.now()+'&loc='+encodeURIComponent(loc());
 root.insertBefore(frame,root.firstChild);
-root.addEventListener('click',function(e){var f=e.target.closest('[data-f]');if(f){failHide();if(f.getAttribute('data-f')==='back')setOpen(false);else{frame.src=URL_+(URL_.indexOf('?')<0?'?':'&')+'_='+Date.now();watch()}return}var b=e.target.closest('[data-b]');if(b){bOpen=b.getAttribute('data-b')==='on';ls(BUIK,bOpen?'on':'off');bcard();return}var a=e.target.closest('[data-a]');if(a)setOpen(true)});
+root.addEventListener('click',function(e){var f=e.target.closest('[data-f]');if(f){failHide();if(f.getAttribute('data-f')==='back')setOpen(false);else{frame.src=URL_+(URL_.indexOf('?')<0?'?':'&')+'_='+Date.now()+'&loc='+encodeURIComponent(loc());watch()}return}var b=e.target.closest('[data-b]');if(b){bOpen=b.getAttribute('data-b')==='on';ls(BUIK,bOpen?'on':'off');bcard();return}var a=e.target.closest('[data-a]');if(a)setOpen(true)});
 document.body.appendChild(root);ui();if(open)watch();try{netHook()}catch(e){}
-window.WGP={ver:'0.9',mode:MODE,dispose:dispose};
+window.WGP={ver:'1.0',mode:MODE,dispose:dispose};
 function ltmAttach(){if(window.LTModel)LTModel.attach({send:send,hide:function(){setOpen(false)}})}
 if(window.LTModel)ltmAttach();else{var lm=document.createElement('script');lm.src=URL_.replace(/\?.*$/,'')+'loader/lt-model.js?_='+Math.floor(Date.now()/600000);lm.onload=ltmAttach;document.head.appendChild(lm)}
 try{if(window.luna){
@@ -198,6 +202,7 @@ if(!r){if(!away){away=true;if(root)root.style.display='none'}return}
 if(away){away=false;cvLast=null;histSig=''}
 if(root)root.style.display=location.pathname.indexOf('historySelect')<0?'':'none';
 if(!root.isConnected){dispose();return}
-var g=document.body.innerText.indexOf('正在'+'回覆')>=0||thinking()||!!document.querySelector('[data-lt="send"].is-stop');if(g){gseen=Date.now();wOn()}else if(waiting&&Date.now()-gseen>2500&&Date.now()-wStart>3000)wOff();if(waiting)ui();
+var g=document.body.innerText.indexOf('正在'+'回覆')>=0||document.body.innerText.indexOf('正在'+'回复')>=0||thinking()||!!document.querySelector('[data-lt="send"].is-stop');if(g){gseen=Date.now();wOn()}else if(waiting&&Date.now()-gseen>2500&&Date.now()-wStart>3000)wOff();if(waiting)ui();
+if(ready&&loc()!==locSent){locSent=loc();send({t:'loc',v:locSent});bcard()}
 if(!document.hidden&&!mpage()){scan();histScan();convWatch();tlScan();if(window.LTModel)LTModel.tick()}}catch(e){}},1000);
 })();
