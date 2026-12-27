@@ -87,6 +87,8 @@ with sync_playwright() as p:
     pg.evaluate("""() => { var c = document.querySelector('#chat'), u = [...c.querySelectorAll('.is-user')].pop().cloneNode(true), a = document.createElement('div'); a.className = 'message-item is-ai'; a.innerHTML = '<div class="message-bubble"><p class="hc-st">異世界第3天｜傍晚｜達利亞・市集邊緣</p><p class="hc-p">你蹲下來，撿起一枚藍色徽章。</p><hc-btn send="繼續">繼續</hc-btn><pre><code class="language-wg">{"protocol":"wg/v1","events":[{"type":"time","add":"1小時"}]}</code></pre></div>'; (u.querySelector('.message-bubble') || u).textContent = '撿起徽章'; c.appendChild(u); c.appendChild(a); }""")
     pg.wait_for_timeout(9000); f.fill('#input', '繼續走'); f.press('#input', 'Enter'); pg.wait_for_timeout(1500); s = pg.evaluate('SENT')[-1]
     ok('沒有登記入手' in s and '藍色徽章' in s, '撿到沒登記：下一則訊息請 AI 補')
+    ok(f.locator('#stream .sc img').count() >= 2 and 'img/sc/' in f.locator('#stream .sc img').first.get_attribute('src'), '換地點時劇情上方有場景圖')
+    f.click('[data-a="menu"]'); f.uncheck('#mSc'); pg.wait_for_timeout(300); ok(f.locator('#stream .sc').count() == 0, '可以關掉場景圖'); f.check('#mSc'); pg.wait_for_timeout(300); ok(f.locator('#stream .sc').count() >= 2, '再打開')
     # 封鎖儲存
     pg, f = start(b, 'conv-B', init="""if (window !== window.top) ['indexedDB','localStorage'].forEach(function (k) { Object.defineProperty(window, k, { get: function () { throw new DOMException('blocked', 'SecurityError'); } }); });""")
     reg(f); pg.wait_for_timeout(3500); f.evaluate('location.reload()'); f = frame(pg, '#items .cell'); ok('生鏽的劍' in f.inner_text('#items'), '瀏覽器封鎖儲存：從頁面備份讀回')

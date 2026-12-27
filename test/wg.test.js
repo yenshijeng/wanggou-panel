@@ -76,6 +76,26 @@ t('漏登記：撿到、賣掉、買下', function () {
   assert.strictEqual(k([{ type: 'pay', why: '買驅蟲魔石' }], '付錢。', '買', []), 'bought');
   assert.strictEqual(k([{ type: 'pay', why: '買麵包' }], '付錢。', '買', []), '');
 });
+t('硬幣兌換：匯率固定，AI 換錯會更正', function () {
+  function go(have, pay, earn, w1, w2) { var s = fresh(); ev(s, [{ type: 'earn', coins: have }]); var r = ev(s, [{ type: 'pay', coins: pay, why: w1 }, { type: 'earn', coins: earn, why: w2 }]); return [E.coinWealth(s), s.res.c5, s.res.c4, s.res.c2, !!s.fix].join(); }
+  assert.strictEqual(go({ 銀幣: 1 }, { 銀幣: 1 }, { 銅幣: 75 }, '兌換', '換成銅幣'), '500,0,0,50,true');
+  assert.strictEqual(go({ 銀幣: 1 }, { 銀幣: 1 }, { 銅幣: 50 }, '兌換', '兌換'), '500,0,0,50,false');
+  assert.strictEqual(go({ 銅幣: 75 }, { 銅幣: 75 }, { 銀幣: 2 }, '換錢', '換錢'), '750,0,1,25,true');
+  assert.strictEqual(go({ 金幣: 1 }, { 金幣: 1 }, { 銀幣: 3, 銅幣: 46 }, '兌換', '兌換'), '2000,0,0,200,true');
+  assert.strictEqual(go({ 銀幣: 1 }, { 銀幣: 1 }, { 銅幣: 30 }, '買魔石', '賣晾衣夾'), '300,0,0,30,false');
+  assert.strictEqual(go({ 銀幣: 1 }, { 銀幣: 1 }, { 金幣: 1 }, '重鑄手續費', '外國銀幣兌換'), '2000,1,0,0,false');
+});
+t('硬幣兌換：只寫一邊時補另一邊', function () {
+  function go(have, list) { var s = fresh(); ev(s, [{ type: 'earn', coins: have }]); ev(s, list); return [s.res.c5, s.res.c4, s.res.c2].join(); }
+  assert.strictEqual(go({ 銀幣: 3 }, [{ type: 'pay', coins: { 銀幣: 1 }, why: '向路人兌換銅幣' }]), '0,2,50');
+  assert.strictEqual(go({ 銀幣: 2 }, [{ type: 'pay', coins: { 銀幣: 2 }, why: '兌換銅幣' }]), '0,0,100');
+  assert.strictEqual(go({ 金幣: 1 }, [{ type: 'pay', coins: { 金幣: 1 }, why: '換成銀幣' }]), '0,4,0');
+  assert.strictEqual(go({ 銀幣: 1 }, [{ type: 'earn', coins: { 銅幣: 75 }, why: '銀幣換銅幣' }]).split(',').length, 3);
+  assert.strictEqual(go({ 銀幣: 1 }, [{ type: 'earn', coins: { 銅幣: 50 }, why: '銀幣換銅幣' }]), '0,0,50');
+  assert.strictEqual(go({ 銀幣: 1 }, [{ type: 'pay', coins: { 銀幣: 1 }, why: '換一把新的刀' }]), '0,0,0');
+  assert.strictEqual(go({ 銀幣: 1 }, [{ type: 'pay', coins: { 銀幣: 1 }, why: '兌換商鑑定費' }]), '0,0,0');
+  assert.strictEqual(go({ 銀幣: 1 }, [{ type: 'pay', coins: { 銅幣: 5 }, why: '住宿' }]), '0,0,45');
+});
 t('風聲：每次最多 ±1，範圍 0–5', function () {
   var s = fresh(); ev(s, [{ type: 'stat', key: 'fame', n: 3 }]); assert.strictEqual(s.stats.fame, 1);
   for (var i = 0; i < 9; i++) ev(s, [{ type: 'stat', key: 'fame', n: 1 }]); assert.strictEqual(s.stats.fame, 5);

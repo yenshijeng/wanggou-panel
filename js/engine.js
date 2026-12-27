@@ -316,11 +316,14 @@ WG.engine = (function () {
     }
     var notes = [], skipped = 0;
     if (s.phase !== 'play') return { msg: '', skipped: 0 };
+    /* 本國硬幣互換：匯率固定，AI 換錯就照付出的金額更正 */
+    var swapNote = s.pack.wg ? fixSwap(events) : '';
     /* 付了銀幣或金幣卻沒報找零：記下來，正文若寫到找錢就提醒（見 app.js fmtCheck） */
     if (s.pack.wg) {
+      if (swapNote) { notes.push(swapNote); log(s, swapNote + '。'); s.fix = (s.fix ? s.fix + '；' : '') + swapNote + '，之後照這個金額寫'; }
       delete s.chg;
       var big = (events || []).filter(function (e) { if (!e || e.type !== 'pay') return false; var c = coinsOf(e); return c.c4 || c.c5; });
-      if (big.length && !(events || []).some(function (e) { return e && e.type === 'earn' && /找/.test(e.why || ''); })) s.chg = big.map(function (e) { return coinText(coinsOf(e)); }).join('、');
+      if (big.length && !(events || []).some(function (e) { return e && e.type === 'earn' && /找|換|兌/.test(e.why || ''); })) s.chg = big.map(function (e) { return coinText(coinsOf(e)); }).join('、');
     }
     /* 同一回合 buy 之後 AI 又用 item 寫一次「入手」：buy 已經入帳（或沒成交），這筆不重複加，只補說明 */
     if (s.pack.wg) {
@@ -571,6 +574,36 @@ WG.engine = (function () {
     if (old) out.c2 = (out.c2 || 0) + Math.ceil(old - 1e-9);
     return out;
   }
+  /* 找出「付硬幣換硬幣」的那一對；外國錢、手續費、找零不算。回傳更正說明，沒動就回空字串 */
+  function fixSwap(events) {
+    var SW = /兌換|兌成|換成|換錢|換零|換開|換銅|換銀|換金|兌/, NO = /外國|外幣|帝國|異國|手續費|找零|找錢|魔石|鑑定/;
+    function sum(m) { return coinList().reduce(function (a, d) { return a + (m[d.key] || 0) * d.v; }, 0); }
+    var a = (events || []).filter(function (e) { return e && (e.type === 'pay' || e.type === 'earn') && !NO.test(e.why || '') && sum(coinsOf(e)); });
+    var pays = a.filter(function (e) { return e.type === 'pay'; }), earns = a.filter(function (e) { return e.type === 'earn'; });
+    var ps = pays.filter(function (e) { return SW.test(e.why || ''); }), es = earns.filter(function (e) { return SW.test(e.why || ''); });
+    /* 只寫了一邊：付銀幣「換成銅幣」卻沒寫收到，或收到銅幣「銀幣換銅幣」卻沒寫付出 → 補另一邊 */
+    if (ps.length === 1 && !es.length) {
+      var w = String(ps[0].why), m = /(?:換|兌)[^，。；]{0,6}?(銅幣|銀幣|金幣|零錢|硬幣)/.exec(w);
+      if (m || /^(?:[金銀]幣)?(?:兌換|換錢|兌錢)$/.test(w.trim())) {
+        var pd = coinsOf(ps[0]), t = coinByName(m && m[1]) || coinByName('銅幣'), pv = sum(pd); if (pd[t.key]) t = coinByName('銅幣');
+        if (!pd[t.key] && pv >= t.v) { var g = {}; g[t.name] = Math.floor(pv / t.v); var l = pv - g[t.name] * t.v; if (l) g['銅幣'] = Math.round(l / coinByName('銅幣').v); events.splice(events.indexOf(ps[0]) + 1, 0, { type: 'earn', coins: g, why: '兌換' }); }
+      }
+      return '';
+    }
+    if (es.length === 1 && !ps.length) {
+      var f = /(銅幣|銀幣|金幣)[^，。；]{0,3}(?:換|兌)/.exec(String(es[0].why)), fd = f && coinByName(f[1]), gv = sum(coinsOf(es[0]));
+      if (fd && !coinsOf(es[0])[fd.key]) { var q = {}; q[fd.name] = Math.max(1, Math.ceil(gv / fd.v)); events.splice(events.indexOf(es[0]), 0, { type: 'pay', coins: q, why: '兌換' }); if (q[fd.name] * fd.v !== gv) return fixSwap(events); }
+      return '';
+    }
+    var p = ps.length === 1 ? ps[0] : pays.length === 1 ? pays[0] : null, r = es.length === 1 ? es[0] : earns.length === 1 ? earns[0] : null;
+    if (!p || !r || !(ps.length || es.length)) return '';
+    var v = sum(coinsOf(p)), had = coinsOf(r); if (v === sum(had)) return '';
+    var ds = coinList().filter(function (d) { return had[d.key]; }), out = {}, rem = v;   /* coinList 由大到小：換成 AI 給的那幾種，零頭用銅幣 */
+    var d0 = ds[ds.length - 1]; out[d0.name] = Math.floor(rem / d0.v); rem -= out[d0.name] * d0.v;
+    if (rem) { var c = coinList()[coinList().length - 1]; out[c.name] = (out[c.name] || 0) + Math.round(rem / c.v); }
+    var was = coinText(had); Object.keys(out).forEach(function (k) { if (!out[k]) delete out[k]; });
+    r.coins = out; return '硬幣兌換照固定幣值：' + coinText(coinsOf(p)) + ' 換 ' + coinText(coinsOf(r)) + '（AI 寫成 ' + was + '，已更正）';
+  }
   function coinText(m) { return coinList().filter(function (d) { return m[d.key]; }).map(function (d) { return d.name + '×' + m[d.key]; }).join('、'); }
   function coinEarn(s, e, notes) {
     var m = coinsOf(e), t = coinText(m); if (!t) return;
@@ -690,6 +723,7 @@ WG.engine = (function () {
       '時間': timeLabel(s), '地點': s.place || '未定',
       '餘額': s.res.pt + ' pt',
       '錢包': coinList().filter(function (d) { return s.res[d.key]; }).map(function (d) { return zw(d.name) + ' ' + s.res[d.key]; }).join('、') || '沒有硬幣',
+      '幣值': zw('1金幣=4銀幣，1銀幣=50銅幣') + '，本國硬幣互換固定，不抽成；換硬幣時 pay 和 earn 都要寫',
       '風聲': (s.stats.fame | 0) + '／5'
     };
     /* 物品箱：讓 AI 知道有什麼能賣、能用（最多 40 種） */

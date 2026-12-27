@@ -12,6 +12,8 @@ LunaTalk 卡《中年男的異世界網購生活：從零開始的香格里拉�
 | js/app.js | 畫面、開局表單、物品箱、存檔、雲端 |
 | js/img.js | 圖片對照：人名／身分 → 頭像、物品名 → 物品圖；加關鍵字改這裡 |
 | img/av、img/items.webp | 頭像 50 張；物品圖 197 張合成一張 |
+| js/scene.js、img/sc | 場景圖 49 張（1152×512 畫、存 960×427）：時空列的地點 → 圖；加關鍵字改 scene.js，提示詞在 tools/scene_list.json。同一地點不重複顯示，傍晚與夜晚用 CSS 調色 |
+| js/miss.js | 檢查撿到、賣掉、買下卻沒登記 |
 | tools/draw.py、art_list.json | 用本機 ComfyUI 重畫圖片（用法見檔頭）。換圖後把 img.js 的 `V` 加 1 |
 | loader/ | 載入器與版面規則 |
 

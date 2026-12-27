@@ -279,11 +279,19 @@
   function fw(s) {
     return WG.s2t(s).replace(new RegExp('(' + CJK + ')\\s*([,?!:;])|([,?!:;])\\s*(?=' + CJK + ')', 'g'), function (m, a, p1, p2) { return a ? a + FW[p1] : FW[p2]; });
   }
+  /* 場景圖：地點換了（或時段換成黃昏、夜晚）才放一張，同一個地方連續幾回合不重複 */
+  var scPrev = '';
+  $('stream').addEventListener('error', function (e) { if (e.target.closest && e.target.closest('.sc')) e.target.closest('.sc').remove(); }, true);   /* 圖載不到就收掉 */
+  function scImg(line) {
+    if (S && S.opt && S.opt.noSc) return '';
+    var c = WG.scene.of(line), k = c ? c.c + c.tone : ''; if (!c || k === scPrev) return ''; scPrev = k;
+    return '<div class="sc' + (c.tone ? ' t' + c.tone : '') + '"><img src="' + c.url + '" alt="" loading="lazy"></div>';
+  }
   function renderBlocks(bl) {
     var h = '', btns = '';
     bl = bl.map(function (b) { var c = {}; for (var k in b) c[k] = (k === 't' || k === 'h') ? fw(b[k]) : b[k]; return c; });
     bl.forEach(function (b) {
-      if (b.k === 'st') h += '<div class="st">' + esc(b.t) + '</div>';
+      if (b.k === 'st') h += scImg(b.t) + '<div class="st">' + esc(b.t) + '</div>';
       else if (b.k === 'd') {
         var m = /^【([^】]{1,12})】\s*([\s\S]*)$/.exec(b.t);
         if (m) h += '<p class="d">' + face(m[1]) + '<span><span class="nm">' + esc(m[1]) + '</span>' + esc(m[2]) + '</span></p>';
@@ -298,7 +306,7 @@
     return h;
   }
   function renderStream() {
-    var box = $('stream'), atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+    var box = $('stream'), atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80; scPrev = '';
     box.innerHTML = hist.map(function (it, i) {
       if (it.r === 'u') {
         var t = it.t;
@@ -594,6 +602,7 @@
       '<div id="mCloud" class="cloud"></div>' +
       '<p><label class="ck"><input type="checkbox" id="mBtn"' + (btnSend() ? ' checked' : '') + '> 劇情選項按了直接送出（不勾：先填進輸入框，可以改了再送）</label></p>' +
       '<div class="lenrow"><b>正文篇幅</b> <span id="mLen">' + lenHtml() + '</span><p class="small">這是目標字數，實際長短依 AI 模型而定。選「長」時，有些模型（極光、Claude Sonnet 4.5）可能替你講話、付錢或買東西。</p></div>' +
+      '<div class="lenrow"><label class="ck"><input type="checkbox" id="mSc"' + (S && S.opt && S.opt.noSc ? '' : ' checked') + '> 劇情裡顯示場景圖</label></div>' +
       '<p><button class="btn" id="mOld">找回先前的角色</button></p>' +
       '<p><button class="btn" id="mReset" style="border-color:var(--red);color:var(--red)">刪除這個對話的角色，重新登記</button></p>');
     $('mExp').onclick = function () { if (!S) return toast('沒有角色'); expCode(function (code) { $('mCode').value = code; $('mCode').select(); toast('存檔碼已產生（' + code.length + ' 字），按「複製」帶走'); }, false); };
@@ -616,6 +625,7 @@
     $('mUp').onclick = function () { $('mFile').click(); };
     $('mFile').onchange = function () { var f = this.files && this.files[0]; if (!f) return; var r = new FileReader(); r.onload = function () { $('mCode').value = String(r.result || '').trim(); doImp(r.result); }; r.readAsText(f); this.value = ''; };
     $('mOld').onclick = openOld; lenBind($('mLen'));
+    $('mSc').onchange = function () { if (!S) return; S.opt = S.opt || {}; if (this.checked) delete S.opt.noSc; else S.opt.noSc = 1; save(); renderStream(); };
     $('mBtn').onchange = function () { try { localStorage.setItem('wg-btnsend', this.checked ? '1' : '0'); } catch (e) {} toast(this.checked ? '選項按了直接送出' : '選項會先填進輸入框'); };
     $('mReset').onclick = function () {
       if (!confirm('確定刪除這個對話的角色？（會先備份，之後可以從「找回先前的角色」換回來）')) return;
