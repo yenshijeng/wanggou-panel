@@ -72,7 +72,7 @@ var nodes=[].slice.call(document.querySelectorAll('pre code,.wg-ev')).filter(fun
 var w=welc(),W=w.el,F=evFrom(w.all);
 nodes.forEach(function(c){var t=c.textContent||'';if(t.indexOf(OPN)>=0)return;if(!RX.test(t)&&!((' '+(c.className||'')+' ').indexOf(' language-wg ')>=0&&/"type"\s*:/.test(t)))return;
 var mm=c.closest('.message-item,[data-lt="message"]');if(mm&&isUser(mm))return;if(mm&&before(mm,W))return;if(mm&&w.all.indexOf(mm)<=F)return;
-var x=evInfo(c,mm),k=x.k,ko=evKeyOld(c,mm);if(seen[ko]&&!seen[k]){mark(k);sigPut(x)}if(seen[k]||wait[k])return;wait[k]=1;sigPut(x);send({t:'events',id:k,alt:ko,text:t,pu:mm?puOf(mm,w.all):''})})}
+var x=evInfo(c,mm),k=x.k,ko=evKeyOld(c,mm);if(seen[ko]&&!seen[k]){mark(k);sigPut(x)}if(seen[k]||wait[k])return;wait[k]=1;sigPut(x);var q=mm?befOf(mm,w):{};send({t:'events',id:k,alt:ko,text:t,pu:mm?puOf(mm,w.all):'',bf:q.bf||[],uf:q.uf||'',lt:q.lt||0})})}
 /* 回溯／重說／改寫偵測（共用模組 LTRewind，正本在 xiuxian-panel）：events 帶 pu（前一則玩家訊息＋再前一則 AI 開頭的指紋），每秒算畫面上的指紋清單，穩定 3 秒才送 tl */
 /* 一則回覆有兩個區塊時（AI 寫到一半重寫），以最後一個為準 */
 function evNode(m){var a=[].slice.call(m.querySelectorAll('pre code,.wg-ev'));for(var i=a.length-1;i>=0;i--){var c=a[i],t=c.textContent||'';if(t.indexOf(OPN)>=0)continue;if(RX.test(t)||((' '+(c.className||'')+' ').indexOf(' language-wg ')>=0&&/"type"\s*:/.test(t)))return c}return null}
@@ -90,8 +90,12 @@ function sigPut(x){if(!x.eh)return;sigs.push([x.k,x.eh,x.smp]);if(sigs.length>30
 function nrm(t){return String(t||'').replace(/\s+/g,'').slice(0,200)}
 function uFp(m){return 'u'+djb(nrm(userText(m)))}
 function puOf(mm,all){var i=all.indexOf(mm);if(i<0)return '';var j=i-1;while(j>=0&&!isUser(all[j]))j--;if(j<0)return '';var p=j-1;while(p>=0&&isUser(all[p]))p--;var ph=p>=0?cjkAll(all[p]).slice(-40):'';return String(djb(nrm(userText(all[j]))+'|'+ph))}
-var tlSig='',tlN=0,tlSent='',cvId='';function tlScan(){if(!ready||mpage()||waiting||!atEnd())return;var w=welc(),all=(w.i>0?w.all.slice(w.i):w.all).slice(-60),list=[];
-all.forEach(function(m){if(isUser(m)){var t=userText(m);if(t)list.push(uFp(m))}else{var c=evNode(m);if(c){list.push(evKey(c,m));list.push(evKeyOld(c,m))}}});
+/* 這則回覆的玩家訊息之前，畫面上有哪些指紋；以及它是不是最後一回合（LTRewind v1.2 用） */
+function fpList(a){var list=[];a.forEach(function(m){if(isUser(m)){var t=userText(m);if(t)list.push(uFp(m))}else{var c=evNode(m);if(c){list.push(evKey(c,m));list.push(evKeyOld(c,m))}}});return list}
+function befOf(mm,w){var all=w.i>0?w.all.slice(w.i):w.all,i=all.indexOf(mm);if(i<0)return {};var j=i-1;while(j>=0&&!isUser(all[j]))j--;if(j<0)return {};return {bf:fpList(all.slice(0,j).slice(-60)),uf:uFp(all[j]),lt:all.slice(i+1).some(isUser)?0:1}}
+/* 重新登記或沿用別段對話的角色：現在畫面上的回覆都算處理過 */
+function skipOld(){var w=welc();w.all.forEach(function(m){if(isUser(m))return;[].forEach.call(m.querySelectorAll('pre code,.wg-ev'),function(c){var t=c.textContent||'';if(!RX.test(t)&&!/"type"\s*:/.test(t))return;var x=evInfo(c,m);sigPut(x);mark(x.k);mark(evKeyOld(c,m))})})}
+var tlSig='',tlN=0,tlSent='',cvId='';function tlScan(){if(!ready||mpage()||waiting||!atEnd())return;var w=welc(),all=(w.i>0?w.all.slice(w.i):w.all).slice(-60),list=fpList(all);
 if(!list.length)return;var sig=cvId+'|'+list.join(',');if(sig!==tlSig){tlSig=sig;tlN=0;return}if(++tlN<3||sig===tlSent)return;tlSent=sig;send({t:'tl',conv:cvId,list:list})}
 function loreAdd(A,t){var keys=(A.lk||[]).slice(),pool=A.pool||[];if(!pool.length)return{obj:A.obj,keys:keys};var x=String(t||'').replace(/[​\s]/g,''),hit=pool.filter(function(e){return (e.a||[]).some(function(k){return k&&k.length>=2&&x.indexOf(k)>=0})}).slice(0,A.mx||6);if(!hit.length)return{obj:A.obj,keys:keys};
 var o=JSON.parse(JSON.stringify(A.obj));hit.forEach(function(e){if(!Array.isArray(o[e.c]))o[e.c]=[];o[e.c].push(e.l);keys.push(e.k)});return{obj:o,keys:keys}}
@@ -156,6 +160,7 @@ if(d.t==='hello'){ready=true;failHide();cvLast=null;histSig='';tlSent='';setTime
 else if(d.t==='min')setOpen(false);
 else if(d.t==='open')setOpen(true);
 else if(d.t==='brief'){brief={conv:d.conv||'',role:ROLE||'',data:d.data||null};ls(BRK,JSON.stringify(brief));bcard()}
+else if(d.t==='skipold')skipOld();
 else if(d.t==='bak')bakPut(d.conv,d.code);
 else if(d.t==='cloud'){if(d.code)ls('wg.cloud.code',d.code);else try{localStorage.removeItem('wg.cloud.code')}catch(e){}}
 else if(d.t==='fill')send({t:'fillres',s:fill(d.text,d.send,d.keep,d.safe)});
@@ -174,7 +179,7 @@ frame=document.createElement('iframe');frame.setAttribute('title','wg-panel');fr
 root.insertBefore(frame,root.firstChild);
 root.addEventListener('click',function(e){var f=e.target.closest('[data-f]');if(f){failHide();if(f.getAttribute('data-f')==='back')setOpen(false);else{frame.src=URL_+(URL_.indexOf('?')<0?'?':'&')+'_='+Date.now();watch()}return}var b=e.target.closest('[data-b]');if(b){bOpen=b.getAttribute('data-b')==='on';ls(BUIK,bOpen?'on':'off');bcard();return}var a=e.target.closest('[data-a]');if(a)setOpen(true)});
 document.body.appendChild(root);ui();if(open)watch();try{netHook()}catch(e){}
-window.WGP={ver:'0.7',mode:MODE,dispose:dispose};
+window.WGP={ver:'0.8',mode:MODE,dispose:dispose};
 function ltmAttach(){if(window.LTModel)LTModel.attach({send:send,hide:function(){setOpen(false)}})}
 if(window.LTModel)ltmAttach();else{var lm=document.createElement('script');lm.src=URL_.replace(/\?.*$/,'')+'loader/lt-model.js?_='+Math.floor(Date.now()/600000);lm.onload=ltmAttach;document.head.appendChild(lm)}
 try{if(window.luna){

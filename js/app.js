@@ -162,7 +162,8 @@
     /* 已經套用過的回覆不重套（換裝置、雲端載入、重新整理後載入器沒記到時） */
     if ((S.evd || []).indexOf(d.id) >= 0 || (d.alt && (S.evd || []).indexOf(d.alt) >= 0)) { post({ t: 'ingested', id: d.id, status: 'ok' }); return; }
     /* 更早回合的回覆換了指紋又被送來（換模板、重畫），後面的回合都已套用過：只記下、不重套 */
-    if (RW.beforeEvents({ id: d.id, pu: d.pu }) === 'stale') { S.evd = (S.evd || []).concat(d.id).slice(-40); save(); post({ t: 'ingested', id: d.id, status: 'ok' }); return; }
+    var rr = RW.beforeEvents({ id: d.id, pu: d.pu, bf: d.bf, uf: d.uf, lt: d.lt });
+    if (rr === 'stale') { S.evd = (S.evd || []).concat(d.id).slice(-40); save(); post({ t: 'ingested', id: d.id, status: 'ok' }); return; }
     var had = {}, hadN = Object.keys(S.npcs); S.items.forEach(function (i) { had[i.name] = 1; });
     var r = E.turn(S, j.events);   /* 套用事件、回合數 +1、時空列校正 */
     S.items.forEach(function (i) { if (!had[i.name]) i.nw = S.turns | 0; }); Object.keys(S.npcs).forEach(function (n) { if (hadN.indexOf(n) < 0) S.npcs[n].nw = S.turns | 0; });
@@ -170,7 +171,7 @@
     save(); render();
     if (Object.keys(S.npcs).length !== hadN.length) renderStream();   /* 新人物的頭像補進劇情 */
     post({ t: 'ingested', id: d.id, status: 'ok', msg: r.msg });
-    if (r.msg) toast(r.msg);
+    if (rr === 'far') toast('⚠ 前一版回覆的點數、錢和物品沒有退回，請按「✏ 修改」檢查'); else if (r.msg) toast(r.msg);
     clearTimeout(fmtT); fmtT = setTimeout(fmtCheck, 2500);   /* 事件比正文晚到時再檢查一次 */
     checkEnd();
   }
@@ -637,7 +638,8 @@
   /* 把讀到的存檔（存檔碼、沿用、雲端）套用到這個對話。另一張卡的一律拒絕 */
   function applySave(s, msg) {
     if (otherCard(s)) { toast(OTHER_MSG); return false; }
-    s = impFix(E.migrate(s)); s.conv = conv; s.runSig = curRun; s.uSeen = userCnt; S = s; RW.clear(); save(); render(); closeModal(); toast(msg + s.player.name); resume();
+    var other = s.conv !== conv; s = impFix(E.migrate(s)); s.conv = conv; if (other) post({ t: 'skipold' });   /* 別段對話的角色：畫面上舊回覆的帳不是他的，不套用 */
+    s.runSig = curRun; s.uSeen = userCnt; S = s; RW.clear(); save(); render(); closeModal(); toast(msg + s.player.name); resume();
     return true;
   }
 
@@ -1020,7 +1022,7 @@
       if (cf.job === '自訂' && !cf.custom) { $('cfCustom').focus(); return toast('請描述你的前職'); }
       var ln = lenSel(); S = E.createWG({ name: cf.name, age: cf.age, look: cf.look, job: cf.job, custom: cf.custom, gender: '男', who: cf.job === '自訂' ? cf.custom : cf.job }, conv, MODE); S.len = ln;
       if (cf.pic) S.player.pic = cf.pic;
-      S.uSeen = userCnt; S.runSig = curRun; RW.clear();
+      S.uSeen = userCnt; S.runSig = curRun; RW.clear(); post({ t: 'skipold' });
       closeModal(); save(); render(); renderStream(); sendOpen();
     };
   }
