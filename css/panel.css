@@ -247,3 +247,13 @@ h4 .add{float:right}
 #upBtn{position:fixed;left:50%;top:56px;transform:translateX(-50%);z-index:65;box-shadow:0 2px 12px rgba(0,0,0,.5);max-width:92vw}
 .lenseg{display:inline-flex;flex-wrap:wrap;gap:6px}.lenseg .btn.on{border-color:var(--gold,#d8b46a);color:var(--gold,#d8b46a);font-weight:bold}.lenseg small{opacity:.75}.lenrow{margin:10px 0}.lenrow .small{margin:4px 0 0}
 @media(min-width:900px){.msg.a .sc{aspect-ratio:3/1}}
+/* 轉生登記：電腦版左右兩欄、不必捲動；確認鈕固定在視窗底部 */
+.m-x{z-index:3;padding:2px 8px;cursor:pointer}.m-x:hover{color:var(--gold)}
+.reg .nav{position:sticky;bottom:-18px;margin:10px -20px -18px;padding:10px 20px;background:var(--pane);border-top:1px solid var(--line);z-index:2}
+@media (min-width:900px){
+.m-box:has(.reg){width:min(1120px,96vw);max-height:96vh}
+.reg .rg{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);grid-template-rows:auto 1fr;gap:0 24px}
+.reg .rg-a{grid-column:1;grid-row:1}.reg .rg-c{grid-column:1;grid-row:2}.reg .rg-b{grid-column:2;grid-row:1/3}
+.reg .fld{margin:7px 0}.reg>.small{margin:4px 0}
+}
+@media (min-width:900px) and (max-height:700px){.reg .jobs{gap:6px}.reg .jobs button{padding:4px 10px}.reg h3{margin-bottom:4px}}

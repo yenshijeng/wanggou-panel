@@ -517,7 +517,14 @@
     if (z && z.dataset.zoom) { modal('<img src="' + esc(z.dataset.zoom) + '" alt="" style="width:100%;border-radius:8px">'); return; }
     var a = e.target.closest('[data-a]'); if (!a) return;
     var act = a.dataset.a;
-    if (act === 'close') { if (!$('modal').dataset.lock) closeModal(); }
+    if (act === 'close') {
+      /* 鎖住的視窗也要關得掉：登記表＝回聊天（填到一半的內容留著）；從登記表進去的雲端清單＝回上一頁；「對話清空了」＝繼續用原本的角色 */
+      if (!$('modal').dataset.lock) closeModal();
+      else if ($('cfName')) { keepForm(); post({ t: 'min' }); }
+      else if ($('cpBack')) $('cpBack').click();
+      else if ($('wpKeep')) $('wpKeep').click();
+      else post({ t: 'min' });
+    }
     else if (act === 'min') post({ t: 'min' });
     else if (act === 'menu') openMenu();
     else if (act === 'cloud') { if (cs.st === 'conflict') openConflict(); else openMenu(); }
@@ -991,18 +998,18 @@
   var cf = null;
   function openCreate() {
     cf = cf || { name: '', age: 38, look: '', job: WG.JOBS[0].name, custom: '' };
-    modal('<div class="cc"><h3>📋 轉生登記</h3><p class="small">最後的記憶很普通：一個尋常的日子，一個在日本鄉下過日子的中年人。然後，什麼都沒有了。</p>' +
+    modal('<div class="cc reg"><h3>📋 轉生登記</h3><p class="small">最後的記憶很普通：一個尋常的日子，一個在日本鄉下過日子的中年人。然後，什麼都沒有了。</p>' +
       (CL && !DEMO ? '<p class="small">在別的裝置玩過、想接著玩？<button class="btn sm" id="cfCloud" type="button">從雲端載入</button></p>' : '') +
-      '<div class="row2"><div class="fld"><label>姓名</label><input id="cfName" maxlength="12" value="' + esc(cf.name) + '" placeholder="例：濱田健一"></div>' +
+      '<div class="rg"><div class="rg-a"><div class="row2"><div class="fld"><label>姓名</label><input id="cfName" maxlength="12" value="' + esc(cf.name) + '" placeholder="例：濱田健一"></div>' +
       '<div class="fld"><label>年齡 <small>（30～55）</small></label><input id="cfAge" type="number" inputmode="numeric" min="30" max="55" value="' + esc(cf.age) + '"></div></div>' +
       '<div class="fld"><label>外貌 <small>（一句話，可空）</small></label><input id="cfLook" maxlength="60" value="' + esc(cf.look) + '" placeholder="例：微胖、戴眼鏡、下巴有鬍渣"></div>' +
       '<div class="fld"><label>頭像 <small>（之後點頭像可以換）</small></label><div class="pics" id="cfPics">' + picBtns(cf.pic || WG.img.playerCode({ age: cf.age })) + '</div></div>' +
-      '<div class="fld"><label>轉生前的職業 <small>（決定你做什麼比較順手）</small></label><div class="jobs" id="cfJobs">' +
+      '</div><div class="rg-b"><div class="fld"><label>轉生前的職業 <small>（決定你做什麼比較順手）</small></label><div class="jobs" id="cfJobs">' +
       WG.JOBS.map(function (j) { return '<button type="button" data-job="' + j.name + '"' + (cf.job === j.name ? ' class="on"' : '') + '><b>' + j.name + '</b><span>◎ ' + j.good + '</span><span class="bad">△ ' + j.bad + '</span></button>'; }).join('') +
       '<button type="button" data-job="自訂"' + (cf.job === '自訂' ? ' class="on"' : '') + '><b>自訂</b><span>自己寫，擅長與不擅長由 AI 依常識判斷</span></button></div>' +
-      '<input id="cfCustom" maxlength="40" value="' + esc(cf.custom) + '" placeholder="例：便利商店店長，二十年夜班"' + (cf.job === '自訂' ? '' : ' hidden') + '></div>' +
+      '<input id="cfCustom" maxlength="40" value="' + esc(cf.custom) + '" placeholder="例：便利商店店長，二十年夜班"' + (cf.job === '自訂' ? '' : ' hidden') + '></div></div><div class="rg-c">' +
       (window.LTModelUI ? '<div class="fld"><label>AI 模型 <small>（之後也能在頂欄換）</small></label><button class="btn sm" id="cfModel" type="button"></button></div>' : '') +
-      '<div class="fld"><label>正文篇幅 <small>（之後能在 ☰ 換）</small></label><span id="cfLen">' + lenHtml() + '</span></div>' +
+      '<div class="fld"><label>正文篇幅 <small>（之後能在 ☰ 換）</small></label><span id="cfLen">' + lenHtml() + '</span></div></div></div>' +
       '<div class="nav"><button class="btn" data-a="min">回聊天</button><button class="btn pri" id="cfGo">確認，開始異世界生活</button></div></div>', true);
     $('cfPics').onclick = function (e) { var b = e.target.closest('[data-pic]'); if (!b) return; cf.pic = b.dataset.pic; [].forEach.call(this.children, function (x) { x.classList.toggle('on', x === b); }); };
     $('cfAge').addEventListener('change', function () { if (!cf.pic) $('cfPics').innerHTML = picBtns(WG.img.playerCode({ age: this.value })); });
