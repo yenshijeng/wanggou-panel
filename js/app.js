@@ -438,7 +438,7 @@
     modal('<h3>＋補登人物</h3><p class="small">劇情裡已經出場、人物欄卻沒有的人。面板先建檔，下回合請 AI 補上身分、年紀與外貌。</p><div class="fld"><label>名字（照劇情裡的寫法）</label><input id="naName" maxlength="12" placeholder="例如：瑟琳妲"></div><div class="nav"><button class="btn" data-a="close">取消</button><button class="btn pri" id="naGo">補登</button></div>');
     $('naName').focus();
     $('naGo').onclick = function () {
-      var n = ($('naName').value || '').replace(/[\s【】「」]/g, '').slice(0, 12); if (!n) return toast('請輸入名字');
+      var n = E.safeName(($('naName').value || '').replace(/[\s【】「」]/g, '')); if (!n) return toast('請輸入名字');
       if (n === S.player.name) return toast('不能用主角的名字');
       if (npcOf(n)) return toast(n + ' 已經在人物欄');
       var v = E.npc(S, n); if (!v) return; v.nw = S.turns | 0; v.where = S.place || '';
@@ -468,7 +468,7 @@
     modal('<h3>改名／合併：' + esc(n) + '</h3><p class="small">劇情裡這個人有了新名字時用。新名字如果已經在人物欄（AI 另外建了一筆），兩筆會合併成一筆：好感取比較高的，關係、外貌、描述以新名字那筆為準，缺的用舊的補。</p>' +
       '<div class="fld"><label>新名字</label><input id="rnTo" maxlength="12" list="rnList" placeholder="例如：青篁"><datalist id="rnList">' + others.map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist></div>' +
       '<p class="small" id="rnHint"></p><div class="nav"><button class="btn" data-a="close">取消</button><button class="btn pri" id="rnGo">確定</button></div>');
-    var clean = function () { return ($('rnTo').value || '').replace(/[\s【】「」]/g, '').slice(0, 12); };
+    var clean = function () { return E.safeName(($('rnTo').value || '').replace(/[\s【】「」]/g, '')); };
     $('rnTo').oninput = function () { var t = clean(); $('rnHint').textContent = t && t !== n && S.npcs[t] ? '「' + t + '」已經在人物欄，會把兩筆合併。' : ''; };
     $('rnTo').focus();
     $('rnGo').onclick = function () {
@@ -1079,20 +1079,21 @@
     [].forEach.call(q('[data-in]'), function (el) { var i = +el.dataset.in, it = S.items[i], v = Math.max(0, Math.round(num(el.value, it.n))); if (v !== it.n) { ch.push(it.name + '×' + v); it.n = v; if (!v) del.push(i); } });
     del.sort(function (a, b) { return b - a; }).forEach(function (i) { S.items.splice(i, 1); });
     var ni = $('edNewItem').value.trim(); if (ni) { E.addItem(S, { name: ni, cat: $('edNewCat').value, n: num($('edNewN').value, 1), from: '手動加入' }, true); ch.push('加入' + ni); }
-    var scene = [];
+    var scene = [], love = [];
     [].forEach.call(q('[data-npc]'), function (tr) {
       var n = tr.dataset.npc, v = S.npcs[n]; if (!v) return;
       if (tr.querySelector('.nDel').checked) { delete S.npcs[n]; ch.push('刪除人物' + n); return; }
       if (tr.querySelector('.nHere').checked) scene.push(n);
-      var r = tr.querySelector('.nRel').value; if (r !== v.rel) { v.rel = r; ch.push(n + '：' + r); }
+      var r = tr.querySelector('.nRel').value; if (r !== v.rel) { if (r === '戀人') { v.rel0 = v.rel; love.push(n); } v.rel = r; ch.push(n + '：' + r); }
       [].forEach.call(tr.querySelectorAll('.nSt'), function (el) { var d = PK.allNpcStats(pk).filter(function (x) { return x.key === el.dataset.k; })[0], val = Math.max(d.min, Math.min(d.max, Math.round(num(el.value, 0)))); if (val !== (v.st[d.key] | 0)) { v.st[d.key] = val; ch.push(n + d.name + '→' + val); } });
     });
+    E.lockRel(S); love = love.filter(function (n) { return S.npcs[n] && S.npcs[n].rel !== '戀人'; });   /* 未成年、非戀愛對象、年齡沒登記的人，手動也不能設成戀人 */
     scene = scene.slice(0, 4);
     if (scene.join() !== S.scene.join()) { S.scene = scene; ch.push('在場人物調整'); }
     [].forEach.call(q('[data-qd]'), function (el) { var x = S.quests[+el.dataset.qd]; if (x && x.done !== el.checked) { x.done = el.checked; ch.push('任務' + x.name + (x.done ? '完成' : '重開')); } });
     if (S.dead && S.hurt !== '死亡') S.dead = false;
     if (ch.length) E.log(S, '（手動修改）' + ch.slice(0, 6).join('、') + (ch.length > 6 ? '…' : ''));
-    closeModal(); save(); render(); toast(ch.length ? '已儲存 ' + ch.length + ' 項修改' : '沒有變動');
+    closeModal(); save(); render(); toast(love.length ? love.join('、') + ' 不能設成戀人（未成年、不是戀愛對象，或年齡還沒登記）' : ch.length ? '已儲存 ' + ch.length + ' 項修改' : '沒有變動');
   }
 
   /* ---------- 待收下 ---------- */

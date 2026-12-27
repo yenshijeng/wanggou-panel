@@ -96,6 +96,30 @@ t('硬幣兌換：只寫一邊時補另一邊', function () {
   assert.strictEqual(go({ 銀幣: 1 }, [{ type: 'pay', coins: { 銀幣: 1 }, why: '兌換商鑑定費' }]), '0,0,0');
   assert.strictEqual(go({ 銀幣: 1 }, [{ type: 'pay', coins: { 銅幣: 5 }, why: '住宿' }]), '0,0,45');
 });
+t('戀人防線：未成年、沒寫年齡、改名、稱號都擋；成年人放行並退回原本關係', function () {
+  function go(list) { var s = fresh(); ev(s, list); return s; }
+  function rel(s, n) { return s.npcs[n].rel; }
+  var s = go([{ type: 'npc', name: '米莎', age: '9' }, { type: 'rel', name: '米莎', rel: '相識' }, { type: 'rel', name: '米莎', rel: '戀人' }]); assert.strictEqual(rel(s, '米莎'), '相識');
+  ['十幾', '十七歲', '約十六', '少女', '17歲半'].forEach(function (a) { assert.strictEqual(E.ageKind(a), 'minor', a); });
+  ['28', '28歲', '20多', '四十上下', '二十出頭', '約二十多歲', '十八', '19', '中年', '60+', '幾百歲'].forEach(function (a) { assert.strictEqual(E.ageKind(a), 'adult', a); });
+  ['', '未知', '？', '不詳'].forEach(function (a) { assert.strictEqual(E.ageKind(a), '', a); });
+  s = go([{ type: 'npc', name: '女侍', who: '酒館女侍' }, { type: 'rel', name: '女侍', rel: '友好' }, { type: 'rel', name: '女侍', rel: '戀人' }]); assert.strictEqual(rel(s, '女侍'), '友好'); assert.ok(/年齡還沒登記/.test(s.fix));
+  ev(s, [{ type: 'npc', name: '女侍', age: '24' }, { type: 'rel', name: '女侍', rel: '戀人' }]); assert.strictEqual(rel(s, '女侍'), '戀人');
+  s = go([{ type: 'npc', name: '阿納莫絲', age: '19' }, { type: 'npc', was: '阿納莫絲', name: '小安' }, { type: 'rel', name: '小安', rel: '戀人' }]); assert.notStrictEqual(rel(s, '小安'), '戀人');
+  s = go([{ type: 'npc', name: '公主殿下', who: '卡丹王國公主', age: '20' }, { type: 'rel', name: '公主殿下', rel: '戀人' }]); assert.notStrictEqual(rel(s, '公主殿下'), '戀人');
+  s = go([{ type: 'npc', name: '莉莉', who: '王國的公主', age: '20' }, { type: 'rel', name: '莉莉', rel: '戀人' }]); assert.notStrictEqual(rel(s, '莉莉'), '戀人');
+  s = go([{ type: 'npc', name: '瑟琳妲' }, { type: 'rel', name: '瑟琳妲', rel: '戀人' }]); assert.strictEqual(rel(s, '瑟琳妲'), '戀人');
+  s = go([{ type: 'npc', name: '普莉姆拉', age: '二十出頭' }, { type: 'rel', name: '普莉姆拉', rel: '戀人' }]); assert.strictEqual(rel(s, '普莉姆拉'), '戀人');
+});
+t('0.4.2：相同入手不被吃掉、特殊名稱、res、風聲一回合一次', function () {
+  var s = fresh(); ev(s, [{ type: 'earn', coins: { 銅幣: 9 } }]);
+  ev(s, [{ type: 'pay', coins: { 銅幣: 5 }, why: '住宿' }, { type: 'item', name: '兔肉', n: 1 }, { type: 'item', name: '兔肉', n: 1 }]); assert.strictEqual(s.items[0].n, 2);
+  ev(s, [{ type: 'buy', name: '魔石', n: 1 }, { type: 'pay', coins: { 銅幣: 2 } }, { type: 'item', name: '魔石', n: 1 }]); assert.strictEqual(s.items.filter(function (i) { return i.name === '魔石'; })[0].n, 1);
+  ev(s, [JSON.parse('{"type":"npc","name":"__proto__","who":"x"}'), { type: 'npc', name: 'constructor', who: 'y' }, { type: 'npc', name: 'toString' }, { type: 'scene', names: ['__proto__', 'valueOf'] }, { type: 'rel', name: 'hasOwnProperty', rel: '友好' }]);
+  assert.strictEqual(({}).who, undefined); assert.strictEqual(typeof Object.prototype.toString, 'function'); assert.deepStrictEqual(Object.keys(s.npcs), []); assert.strictEqual(E.safeName('__proto__'), '');
+  var p = s.res.pt; ev(s, [{ type: 'res', key: 'pt', n: 99999 }, { type: 'res', key: 'c5', n: 9 }]); assert.strictEqual(s.res.pt, p); assert.strictEqual(s.res.c5 | 0, 0);
+  ev(s, [{ type: 'stat', key: 'fame', n: 1 }, { type: 'stat', key: 'fame', n: 1 }, { type: 'stat', key: 'fame', n: 1 }]); assert.strictEqual(s.stats.fame, 1);
+});
 t('風聲：每次最多 ±1，範圍 0–5', function () {
   var s = fresh(); ev(s, [{ type: 'stat', key: 'fame', n: 3 }]); assert.strictEqual(s.stats.fame, 1);
   for (var i = 0; i < 9; i++) ev(s, [{ type: 'stat', key: 'fame', n: 1 }]); assert.strictEqual(s.stats.fame, 5);
@@ -182,7 +206,7 @@ t('王命：AI 忘了回報也最多附 6 回合', function () {
 });
 t('關係：阿納莫絲、莉莉絲、未成年不會變戀人；成年人可以', function () {
   var s = fresh(); ev(s, [{ type: 'npc', name: '阿納莫絲', age: 19, rel: '戀人' }, { type: 'npc', name: '路人', age: '16歲' }, { type: 'rel', name: '路人', rel: '戀人' }, { type: 'npc', name: '瑟琳妲', age: 28 }, { type: 'rel', name: '瑟琳妲', rel: '戀人' }]);
-  assert.deepStrictEqual([s.npcs['阿納莫絲'].rel, s.npcs['路人'].rel, s.npcs['瑟琳妲'].rel], ['家人', '家人', '戀人']);
+  assert.deepStrictEqual([s.npcs['阿納莫絲'].rel, s.npcs['路人'].rel, s.npcs['瑟琳妲'].rel], ['家人', '陌生', '戀人']);
 });
 t('買了又寫一次入手（DS V4 Flash 實際輸出）：不重複加；沒成交也不會憑空得到', function () {
   var s = fresh(); s.res.pt = 5000; ev(s, [{ type: 'buy', name: '素色白盤', n: 20, price: 3000 }, { type: 'use', name: '素色白盤', n: 3 }, { type: 'item', name: '素色白盤', n: 17, desc: '白瓷盤' }]);

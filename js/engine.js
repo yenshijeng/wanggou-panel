@@ -4,7 +4,8 @@ WG.engine = (function () {
   var P = function () { return WG.pack; };
   /* AI 有時把文字欄寫成物件（例如 {"name":"機體裝備","desc":…}），直接轉字串會變成「[object Object]」：先取裡面的名稱 */
   function txt(v) { return v && typeof v === 'object' ? (v.name != null ? v.name : v.label != null ? v.label : v.title != null ? v.title : v.text != null ? v.text : v.value != null ? v.value : '') : v; }
-  function str(v, n) { v = txt(v); return String(v == null ? '' : v).replace(/\u200b/g, '').trim().slice(0, n || 60); }
+  /* 物件內建的名稱（__proto__、constructor、toString…）不能當人物或物品的名字，否則會寫壞共用的原型 */
+  function str(v, n) { v = txt(v); v = String(v == null ? '' : v).replace(/\u200b/g, '').trim(); if (v === '__proto__' || Object.prototype.hasOwnProperty.call(Object.prototype, v)) return ''; v = v.slice(0, n || 60); return v === '__proto__' || Object.prototype.hasOwnProperty.call(Object.prototype, v) ? '' : v; }
   function num(v, d) { v = Number(v); return isFinite(v) ? v : (d || 0); }
   function clamp(v, lo, hi) { v = num(v); return Math.max(lo, Math.min(hi, v)); }
   function pad(n) { return (n < 10 ? '0' : '') + n; }
@@ -314,7 +315,7 @@ WG.engine = (function () {
         for (var q1 = q0 + 1; q1 < events.length; q1++) if (events[q1] && events[q1].type === 'item' && events[q1].name === e0.name) { events.splice(q0, 0, events.splice(q1, 1)[0]); q0++; break; }
       }
     }
-    var notes = [], skipped = 0;
+    var notes = [], skipped = 0, fameN = 0;
     if (s.phase !== 'play') return { msg: '', skipped: 0 };
     /* 本國硬幣互換：匯率固定，AI 換錯就照付出的金額更正 */
     var swapNote = s.pack.wg ? fixSwap(events) : '';
@@ -330,8 +331,8 @@ WG.engine = (function () {
       /* 用硬幣跟當地人買，AI 誤寫成 buy（香格里拉）又沒寫點數價：當成入手，錢由 pay 扣 */
       if ((events || []).some(function (e) { return e && e.type === 'pay'; })) events = events.map(function (e) {
         if (!e || e.type !== 'buy' || !e.name || yen(e.price)) return e;
-        var c = {}; for (var k in e) c[k] = e[k]; c.type = 'item'; return c;
-      }).filter(function (e, i, a) { return !e || e.type !== 'item' || a.findIndex(function (x) { return x && x.type === 'item' && x.name === e.name && x.n === e.n; }) === i; });
+        var c = {}; for (var k in e) c[k] = e[k]; c.type = 'item'; c._cv = 1; return c;
+      }).filter(function (e, i, a) { return !e || !e._cv || !a.some(function (x) { return x && x !== e && x.type === 'item' && !x._cv && str(x.name, 24) === str(e.name, 24); }); });   /* AI 同時寫了 buy 和 item：只留它自己寫的那筆 */
       var bought = (events || []).filter(function (e) { return e && e.type === 'buy' && e.name; });
       events = (events || []).filter(function (e) {
         if (!e || e.type !== 'item') return true;
@@ -354,6 +355,7 @@ WG.engine = (function () {
           var mins = parseTime(e.add); if (mins) advance(s, mins);
           break;
         case 'res':
+          if (s.pack.wg && num(e.n) > 0) { skipped++; break; }   /* 這張卡加點數、加硬幣只走 sell、earn；res 只留扣款 */
           var rd = resDef(s, e.key) || (s.pack.res.length === 1 ? s.pack.res[0] : null); if (!rd) { skipped++; break; }
           var n = Math.round(clamp(e.n, -rd.cap, rd.cap));
           if (n < 0 && s.res[rd.key] + n < 0) {
@@ -366,6 +368,7 @@ WG.engine = (function () {
           break;
         case 'stat':
           var sd = statDef(s, e.key); if (!sd) { skipped++; break; }
+          if (s.pack.wg && sd.key === 'fame') { if (fameN++) break; }   /* 風聲一回合最多變一次 */
           var before = statLabel(s, sd);
           if (sd.kind === 'ladder') {
             var step = e.to != null ? sd.steps.indexOf(String(e.to)) : -1;
@@ -429,7 +432,7 @@ WG.engine = (function () {
           break;
         case 'rel':
           var r2 = npc(s, e.name); if (!r2) break; e.rel = relOk(s, e.rel); if (!e.rel) break;
-          if (r2.rel !== e.rel) { r2.rel = e.rel; notes.push(e.name + '：' + e.rel); log(s, '與' + e.name + '的關係變為「' + e.rel + '」。'); }
+          if (r2.rel !== e.rel) { if (e.rel === '戀人') r2.rel0 = r2.rel; r2.rel = e.rel; notes.push(e.name + '：' + e.rel); log(s, '與' + e.name + '的關係變為「' + e.rel + '」。'); }
           break;
         case 'rep':
           var fd = find(s.pack.factions, e.key) || find(s.pack.factions, e.name);
@@ -511,10 +514,26 @@ WG.engine = (function () {
 
 
   /* 家人、庇護者、孩童與未滿 18 歲的人物，關係不會變成戀人（AI 寫錯也擋下來） */
-  var NOLOVE = /阿納莫絲|安娜莫絲|阿娜莫絲|莉莉絲|莉莉斯|瑪麗|艾麗卡|塞特拉|奧斯加/;
+  var NOLOVE = /阿納莫絲|安娜莫絲|阿娜莫絲|莉莉絲|莉莉斯|公主殿下|瑪麗|艾麗卡|塞特拉|奧斯加|阿爾斯特羅梅利亞/;
+  /* 年齡欄 → 'minor'（未滿 18 或孩童）、'adult'、''（看不出來）。AI 會寫 28、28歲、20多、四十上下、十幾、中年… */
+  function ageKind(v) {
+    v = str(v, 12); if (!v) return '';
+    if (/未成年|孩|童|幼|少年|少女|嬰/.test(v)) return 'minor';
+    var m = /\d+/.exec(v); if (m) return +m[0] < 18 ? 'minor' : 'adult';
+    if (/^約?十[一二三四五六七幾多來餘]?/.test(v) && !/^約?十[八九]/.test(v)) return 'minor';
+    if (/[二兩三四五六七八九百]十|十[八九]|成年|青年|壯年|中年|老|數百|幾百|百歲/.test(v)) return 'adult';
+    return '';
+  }
   function lockRel(s) {
     if (!s.pack.wg) return;
-    Object.keys(s.npcs).forEach(function (n) { var v = s.npcs[n], a = parseInt(v.age, 10); if (v.rel === '戀人' && (NOLOVE.test(n) || (a && a < 18))) v.rel = '家人'; });
+    Object.keys(s.npcs).forEach(function (n) {
+      var v = s.npcs[n]; if (v.rel !== '戀人') { delete v.rel0; return; }
+      var k = ageKind(v.age), no = [n].concat(v.aka || []).some(function (x) { return NOLOVE.test(x); }) || /公主(殿下)?$/.test(v.who || '');
+      if (!no && k === 'adult') return;
+      v.rel = v.rel0 && v.rel0 !== '戀人' ? v.rel0 : (no ? '家人' : '相識'); delete v.rel0;   /* 退回原本的關係 */
+      log(s, n + '的關係沒有改成戀人（' + (no ? '這位角色不是戀愛對象' : k === 'minor' ? '未成年' : '年齡還沒登記') + '）。');
+      if (!no && !k) fixAdd(s, '「' + n + '」的年齡還沒登記，關係沒有改成戀人；確定是成年人的話，這回合先送 npc 事件補 age（寫數字），再送一次 rel');
+    });
   }
 
   /* ---------- 異世界網購：點數、硬幣、買賣、垃圾桶、隱藏傳聞 ---------- */
@@ -818,7 +837,7 @@ WG.engine = (function () {
   return {
     timeLabel: timeLabel, statLabel: statLabel, statDef: statDef, hurtIdx: hurtIdx, parseTime: parseTime, advance: advance,
     create: create, applyWorld: applyWorld, commitDraft: commitDraft, resetValues: resetValues,
-    apply: apply, resolvePending: resolvePending, addItem: addItem, npc: npc, log: log, renameNpc: renameNpc,
+    apply: apply, resolvePending: resolvePending, addItem: addItem, npc: npc, log: log, renameNpc: renameNpc, safeName: function (v) { return str(v, 12); }, lockRel: lockRel, ageKind: ageKind,
     createWG: createWG, consumed: consumed, syncSt: syncSt, turn: turn, header: header, dayNo: dayNo, period: period, fmt: fmt, trashItem: trashItem, coinPay: coinPay, trashRecover: trashRecover, trashEmpty: trashEmpty, rumorCount: rumorCount, coinWealth: coinWealth,
     compact: compact, pool: pool, brief: brief, migrate: migrate, npcLine: npcLine, die: die
   };
