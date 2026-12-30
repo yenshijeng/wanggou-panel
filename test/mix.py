@@ -64,6 +64,9 @@ with sync_playwright() as p:
     ok(T(f, '還沒有角色') and 'pri' in f.get_attribute('#nsNew', 'class') and 'pri' not in f.get_attribute('#nsLast', 'class'), '「登記新角色」是主按鈕')
     dlg['ok'] = False; f.click('#nsLast'); pg.wait_for_timeout(1500); ok(me(f) != '老玩家', '搬舊進度要先確認'); dlg['ok'] = True
     f.click('#nsLast'); pg.wait_for_timeout(1500); ok(me(f) == '老玩家', '確認後可以搬'); native(pg, '繼續'); ok('老玩家' in sent(pg), '搬過來後正常附狀態'); pg.wait_for_timeout(4000); ok(me(f) == '老玩家' and not T(f, '另一局'), '搬過來的不會被誤判')
+    # F 換到沒有存檔的對話：角落的狀態卡要收掉
+    pg, f = start(b, 'F1'); reg(pg, f, '卡片甲', 4000); f.click('[data-a="min"]'); pg.wait_for_timeout(1200); cs = lambda: pg.evaluate("(c => c && getComputedStyle(c).display !== 'none' ? c.innerText : '')(document.querySelector('.wg-card'))")
+    ok('卡片甲' in cs(), '回聊天後有狀態卡'); nid(pg, 'F2'); chat(pg, W0 + '<div class="message-item is-user"><div class="message-bubble">別段對話</div></div>'); pg.wait_for_timeout(4500); ok(cs() == '', '換到沒存檔的對話，狀態卡收掉 ' + cs()[:20])
     # E 兩局來回切換：畫面先換、存檔晚一兩秒才換，天數、地點、帳目不能寫進另一局
     val = lambda f, c: f.evaluate("async c => { var s = await WG.store.get('conv:' + c); return s && [s.player.name, s.place, WG.engine ? '' : '', s.time.d, s.items.map(i => i.name).join(), JSON.stringify(s.res || s.vals || {})]; }", c)
     ST0 = '<div class="message-item is-ai"><div class="message-bubble"><p class="hc-st">轉生前夜｜？？？｜？？？｜？？？</p><p class="hc-p">你的轉生登記還沒有填。</p></div></div>'
