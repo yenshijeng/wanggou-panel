@@ -71,7 +71,7 @@ with sync_playwright() as p:
     f.evaluate('location.reload()'); pg.wait_for_timeout(6000); f = frame(pg, '#items .cell'); ok('生鏽的劍' in f.inner_text('#items'), '重新載入進度還在')
     pg.evaluate("() => { [...document.querySelectorAll('#chat .message-item')].slice(1).forEach(x => x.remove()); }"); pg.wait_for_timeout(5000)
     ok(not f.is_visible('#modal') and '生鏽的劍' in f.inner_text('#items'), '只剩開場白時先不清，等歷史載完')
-    f.wait_for_selector('#wpNew', timeout=15000); f.click('#wpNew'); ok(f.is_visible('#cfName') and f.input_value('#cfName') == '濱田健一', '10 秒後詢問，選重新登記：回到登記表，資料幫忙填好')
+    f.wait_for_selector('#wpNew', timeout=15000); f.click('#wpNew'); ok(f.is_visible('#cfName') and f.input_value('#cfName') == '', '6 秒後詢問，選重新登記：回到空白登記表（0.4.8 起不帶上一局資料）')
     f.evaluate("() => { document.querySelector('#modal').hidden = true; }"); f.click('[data-a="menu"]'); f.click('#mOld'); f.wait_for_selector('[data-old]'); f.click('[data-old="0"]'); pg.wait_for_timeout(800); ok('生鏽的劍' in f.inner_text('#items'), '找回先前的角色')
     # 格式飄掉、沒附帳目
     pg, f = start(b, 'conv-F'); reg(f); pg.wait_for_timeout(5500)

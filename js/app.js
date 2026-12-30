@@ -17,7 +17,7 @@
     else if (d.t === 'busy') setBusy(!!d.on);
     else if (d.t === 'loc') WG.zh.site(d.v);
     else if (typeof d.t === 'string' && d.t.indexOf('model:') === 0 && window.LTModelUI) { LTModelUI.handle(d); cfModelTxt(); }
-    else if (d.t === 'conv') { curRv = d.rv | 0; onConv(d.id || '', d.u | 0, d.run || '', d.bak || '', d.role || '', d.cloud || ''); }
+    else if (d.t === 'conv') { curRv = d.rv | 0; curFt = d.ft || ''; onConv(d.id || '', d.u | 0, d.run || '', d.bak || '', d.role || '', d.cloud || ''); }
     else if (d.t === 'events') onEvents(d);
     else if (d.t === 'tl') { if (S && d.conv === rawConv) RW.timeline(d); }
     else if (d.t === 'consumed') onConsumed(d.lore || []);
@@ -43,7 +43,7 @@
       S = E.migrate(s); save(); render(); arm(); post({ t: 'brief', data: E.brief(S), conv: conv });
       closeModal(); checkEnd();
     }, store: ST, key: function () { return 'rw:' + (conv || 'none'); },
-    keep: ['ver', 'conv', 'created', 'runSig', 'runV', 'uSeen', 'opt', 'seq', 'role', 'mode'], toast: function (m) { toast(m); }, max: 10 });
+    keep: ['ver', 'rid', 'own', 'imp', 'conv', 'created', 'runSig', 'runV', 'uSeen', 'opt', 'seq', 'role', 'mode'], toast: function (m) { toast(m); }, max: 10 });
 
   /* ---------- 存檔 ---------- */
   /* 存檔不能跨卡讀取（2026-12-11 作者定案）：存檔碼、沿用最近的角色、LunaTalk 頁面備份都要是同一張卡的。
@@ -94,22 +94,47 @@
   function arm() {
     if (!S || S.phase !== 'play') { post({ t: 'arm', off: true }); return; }
     var pool = E.pool(S).filter(function (p) { return !(recent[p.k] && turn - recent[p.k] < 3); });
-    post({ t: 'arm', obj: E.compact(S), tail: TAIL + WG.lenTail(lenSel()), pool: pool, lk: [], mx: 6 });
+    post({ t: 'arm', cv: rawConv, st: (S.uSeen | 0) > 0, rid: S.rid || '', obj: E.compact(S), tail: TAIL + WG.lenTail(lenSel()), pool: pool, lk: [], mx: 6 });
   }
   /* 一次性的提示（更正、未成交、王命次數）跟著這則訊息送出後就清掉 */
   function onConsumed(keys) { turn++; keys.forEach(function (k) { recent[k] = turn; }); if (S && E.consumed(S)) save(); else arm(); }
 
   /* run：同一個對話「重新開始」後，開場白前一則訊息的雜湊 */
-  var rawConv = '', curRole = '';
+  var rawConv = '', curRole = '', curFt = '', cfConv = null;
+  /* ---- 存檔與對話內容核對（0.4.8）：只認對話編號會混檔，再比對開場白後的第一則玩家訊息 ----
+     S.rid 登記編號；S.own 第一則玩家訊息的指紋（綁定後才有）；S.imp 匯入／沿用來的，第一次遇到就綁定 */
+  function normT(t) { return WG.t2s(String(t || '')).replace(/[\s\u200b]+/g, ''); }
+  function ownOf(t) { var s = normT(t), h = 5381; for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0; return s ? String(h) : ''; }
+  function ridOf(t) { var m = /^【开局】登记编号([A-Z0-9]{5})/.exec(normT(t)); return m ? m[1] : ''; }
+  function fits(s, ft) {
+    var h = ownOf(ft), r = ridOf(ft), m;
+    if (!h || s.own === h) return true;
+    if (s.imp) return true;
+    if (r) return s.rid === r;
+    if (s.own || s.rid) return false;
+    m = /^【开局】姓名[:：](.*?)(性别|年龄)[:：]/.exec(normT(ft));   /* 0.4.8 以前開的局：只能比姓名 */
+    return !m || !s.player || m[1] === normT(s.player.name);
+  }
+  function bindTo(s) { var r = ridOf(curFt); if (curFt) { s.own = ownOf(curFt); delete s.imp; if (s.rid !== r) s.rid = r || undefined; } else { delete s.own; delete s.rid; s.imp = 1; } }
+  /* 登記編號相同的存檔（平台後來才給對編號、或複製出來的對話） */
+  function findRid(r) {
+    if (!r) return Promise.resolve(null);
+    return ST.keys('conv:').then(function (ks) { return Promise.all(ks.map(function (k) { return ST.get(k); })); }).then(function (l) {
+      return l.filter(function (s) { return s && s.player && s.pack && s.rid === r && !otherCard(s); }).sort(function (a, b) { return (b.savedAt || 0) - (a.savedAt || 0); })[0] || null;
+    }).catch(function () { return null; });
+  }
   function onConv(id, u, run, bakCode, role, hostCode) {
     var same = !!S && id === rawConv, mine = S;
     cloudHost(hostCode);
     if (id !== rawConv || (role || '') !== curRole) cloudSwitch();
-    rawConv = id; conv = id; curRole = role || ''; userCnt = u; curRun = run || '';
+    foreign = null; rawConv = id; conv = id; curRole = role || ''; userCnt = u; curRun = run || '';
     loadConv(u, bakCode, same, mine, false);
   }
+  var loadN = 0;
   function loadConv(u, bakCode, same, mine, alt) {
+    var n = ++loadN;
     ST.get(key()).then(function (s) {
+      if (n !== loadN) return;
       /* 儲存空間讀不到，但面板手上就是這個對話的角色：照用，不要清掉 */
       if (!s && same && S === mine) { s = JSON.parse(JSON.stringify(S)); ST.set(key(), s); }
       /* 再不行就用 LunaTalk 頁面裡的備份 */
@@ -127,10 +152,29 @@
         s = null; ST.del(key()); RW.load().then(function () { RW.clear(); });
         toast('偵測到這個對話重新開始，舊角色已備份');
       }
+      /* 內容對不上：這份存檔是另一局的。不載入、也不蓋掉它，這個對話改用分開的位置 */
+      if (s && u > 0 && !fits(s, curFt)) {
+        if (alt === 2) s = null;
+        else { conv = rawConv + '~' + ownOf(curFt); foreign = s; return loadConv(u, '', false, null, 2); }
+      }
+      if (!s && u > 0 && ridOf(curFt)) {
+        var ck0 = conv;
+        return findRid(ridOf(curFt)).then(function (f) {
+          if (n !== loadN || conv !== ck0) return;
+          if (f) { f = JSON.parse(JSON.stringify(f)); f.conv = conv; f.runSig = curRun; f.runV = curRv; f.uSeen = u; toast('已接回這一局的存檔：' + f.player.name); ST.set(key(), f); }
+          afterLoad(f, u, same);
+        });
+      }
+      afterLoad(s, u, same);
+    });
+  }
+  var foreign = null;
+  function afterLoad(s, u, same) {
+      if (s && u > 0 && curFt) { var h0 = ownOf(curFt); if (s.own !== h0 || s.imp) { s.own = h0; delete s.imp; ST.set(key(), s); } }
       /* 平台的「刪除」是清空整段對話、對話編號不變：畫面只剩開場白，存檔卻已經玩過。
-         不立刻清掉：平台重新開啟時可能先只顯示開場白、歷史還沒載完。10 秒後還是只有開場白，才問玩家 */
+         不立刻清掉：平台重新開啟時可能先只顯示開場白、歷史還沒載完。6 秒後還是只有開場白，才問玩家（這段時間載入器不會把舊狀態附到訊息上） */
       clearTimeout(wipeT); if (u > 0 && $('modal').dataset.wipe) closeModal();
-      if (s && u === 0 && (s.uSeen === undefined ? s.phase === 'play' : s.uSeen > 0)) { var wid = conv; wipeT = setTimeout(function () { if (conv === wid && userCnt === 0 && S) askWipe(); }, 10000); }
+      if (s && u === 0 && (s.uSeen === undefined ? s.phase === 'play' : s.uSeen > 0)) { var wid = conv; wipeT = setTimeout(function () { if (conv === wid && userCnt === 0 && S) askWipe(); }, 6000); }
       if (s && u > (s.uSeen | 0)) { s.uSeen = u; ST.set(key(), s); }
       if (s && s.runSig === undefined) { s.runSig = curRun; ST.set(key(), s); }
       RW.load();
@@ -138,8 +182,13 @@
       if (s && !same) closeModal();
       if (s) { S = E.migrate(s); WG.img.retryFailed(S); render(); arm(); post({ t: 'brief', data: E.brief(S), conv: conv }); WG.img.sync(S); resume(); cloudCheck(); return; }
       S = null; render(); arm();
-      if (u === 0) openCreate(); else openNoSave();
-    });
+      if (u === 0) openCreate(); else if (foreign && conv.indexOf('~') > 0) openForeign(foreign); else openNoSave();
+  }
+  function openForeign(o) {
+    modal('<h3>這份存檔好像是另一局的</h3><p>面板找到「' + esc(o.player.name) + '」的存檔，但和這個對話的開局對不上。先不載入，免得兩局混在一起；那份存檔沒有動。</p>' +
+      '<div class="nav"><button class="btn" id="foKeep">就是這一局，照用</button><button class="btn" id="foMore">匯入／雲端</button><button class="btn pri" id="foNew">重新登記</button></div>');
+    $('foKeep').onclick = function () { var s = JSON.parse(JSON.stringify(o)); conv = rawConv; foreign = null; bindTo(s); s.uSeen = userCnt; s.runSig = curRun; s.runV = curRv; ST.set(key(), s).then(function () { closeModal(); loadConv(userCnt, '', false, null, false); }); };
+    $('foMore').onclick = openNoSave; $('foNew').onclick = openCreate;
   }
   function resume() { if (S) checkEnd(); }
   var wipeT = 0;
@@ -147,10 +196,10 @@
     var nm = S.player.name;
     modal('<h3>這個對話好像清空重來了</h3><p>畫面上只剩開場白，但面板裡還有「' + esc(nm) + '」的存檔。</p><p class="small">剛刪除對話、想重新開始，選「重新登記」，舊角色會另外備份。只是畫面還沒載完，選「繼續用原本的角色」。</p><div class="nav"><button class="btn" id="wpKeep">繼續用原本的角色</button><button class="btn pri" id="wpNew">重新登記</button></div>', true);
     $('modal').dataset.wipe = '1';
-    $('wpKeep').onclick = function () { S.uSeen = 0; save(); closeModal(); };
+    $('wpKeep').onclick = function () { S.uSeen = 0; delete S.own; delete S.rid; S.imp = 1; save(); arm(); closeModal(); };
     $('wpNew').onclick = function () {
       keepOld(S); ST.del(key()); clearTimeout(bakT); post({ t: 'bak', conv: conv, code: '' }); post({ t: 'brief', data: null, conv: conv });
-      cf = S.form || cf; S = null; RW.clear(); render(); arm(); closeModal(); toast('舊角色已備份：' + nm); openCreate();
+      S = null; cf = null; RW.clear(); render(); arm(); closeModal(); toast('舊角色已備份：' + nm); openCreate();
     };
   }
 
@@ -653,7 +702,7 @@
   function applySave(s, msg) {
     if (otherCard(s)) { toast(OTHER_MSG); return false; }
     var other = s.conv !== conv; s = impFix(E.migrate(s)); s.conv = conv; if (other) post({ t: 'skipold' });   /* 別段對話的角色：畫面上舊回覆的帳不是他的，不套用 */
-    s.runSig = curRun; s.uSeen = userCnt; S = s; RW.clear(); save(); render(); closeModal(); toast(msg + s.player.name); resume();
+    bindTo(s); s.runSig = curRun; s.uSeen = userCnt; S = s; RW.clear(); save(); render(); closeModal(); toast(msg + s.player.name); resume();
     return true;
   }
 
@@ -661,7 +710,7 @@
   /* 同步碼一組通用所有卡；雲端紀錄依卡片 roleId 分開，伺服器只給同一張卡的（不能跨卡讀檔）。
      這個對話在雲端的鍵＝conv:<平台對話編號>（不用 @ 分流後的本機鍵，換裝置時才對得上） */
   var CL = window.LTCloud ? LTCloud.create({ game: 'wg', store: ST, role: function () { return curRole; } }) : null;
-  function ck() { return 'conv:' + rawConv; }
+  function ck() { return 'conv:' + (conv.indexOf('~') > 0 ? conv : rawConv); }
   function cloudLabel(s) { return ((s.pack && s.pack.name) || '') + '・' + s.player.name + '・' + E.timeLabel(s); }
   function when(t) { try { return new Date(t).toLocaleString('zh-TW', { hour12: false }); } catch (e) { return ''; } }
   function copyText(v, okMsg) {
@@ -979,9 +1028,9 @@
     ST.get('last.' + MODE).then(function (last) {
       if (last && last.role && curRole && last.role !== curRole) last = null; /* 另一張卡留下的，不提供沿用 */
       modal('<h3>這個對話還沒有角色</h3><p>這是已經開始的對話，但面板裡沒有它的存檔。</p>' +
-        (last ? '<p><button class="btn pri" id="nsLast">沿用最近的角色：' + esc(last.name) + (last.world ? '（' + esc(last.world) + '）' : '') + '</button></p>' : '') +
+        '<p><button class="btn pri" id="nsNew">登記新角色</button> <button class="btn" id="nsImp">匯入存檔碼</button></p>' +
         '<p id="nsCloud"></p>' +
-        '<p><button class="btn" id="nsImp">匯入存檔碼</button> <button class="btn" id="nsNew">重新登記</button></p>');
+        (last ? '<p class="small">要把另一個對話的進度搬過來，才按這個：<br><button class="btn sm" id="nsLast">把「' + esc(last.name) + '」整份搬過來</button></p>' : ''));
       /* 換裝置：這台有同步碼 → 查雲端有沒有這個對話的進度；沒有同步碼 → 提供輸入 */
       if (CL && rawConv) CL.load().then(function (c) {
         var p = $('nsCloud'); if (!p) return;
@@ -994,7 +1043,7 @@
         });
       });
       if (last) $('nsLast').onclick = function () {
-        ST.get('conv:' + last.conv).then(function (s) { if (!s) return toast('找不到最近的存檔'); applySave(s, '已沿用：'); });
+        ST.get('conv:' + last.conv).then(function (s) { if (!s) return toast('找不到最近的存檔'); if (!confirm('會把「' + s.player.name + '」的時間、點數、物品、人物全部帶進這個對話，AI 也會照那一局接著寫。確定嗎？')) return; applySave(s, '已沿用：'); });
       };
       $('nsImp').onclick = openMenu;
       $('nsNew').onclick = openCreate;
@@ -1004,6 +1053,7 @@
   /* ---------- 開局表單 ---------- */
   var cf = null;
   function openCreate() {
+    if (cfConv !== conv) { cf = null; cfConv = conv; }   /* 換了對話就用空白登記表，不帶上一局的名字 */
     cf = cf || { name: '', gender: '男', age: 38, look: '', job: WG.JOBS[0].name, custom: '' };
     modal('<div class="cc reg"><h3>📋 轉生登記</h3><p class="small">最後的記憶很普通：一個尋常的日子，一個在日本鄉下過日子的中年人。然後，什麼都沒有了。</p>' +
       (CL && !DEMO ? '<p class="small">在別的裝置玩過、想接著玩？<button class="btn sm" id="cfCloud" type="button">從雲端載入</button></p>' : '') +
@@ -1043,6 +1093,7 @@
       if (cf.job === '自訂' && !cf.custom) { $('cfCustom').focus(); return toast('請描述你的前職'); }
       var ln = lenSel(); S = E.createWG({ name: cf.name, age: cf.age, look: cf.look, job: cf.job, custom: cf.custom, gender: cf.gender, who: cf.job === '自訂' ? cf.custom : cf.job }, conv, MODE); S.len = ln;
       if (cf.pic) S.player.pic = cf.pic;
+      S.rid = WG.newRid(); if (curFt) S.own = ownOf(curFt);
       S.uSeen = userCnt; S.runSig = curRun; RW.clear(); post({ t: 'skipold' });
       closeModal(); save(); render(); renderStream(); sendOpen();
     };

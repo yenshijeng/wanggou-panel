@@ -151,11 +151,14 @@ function convId(){var v=convVue();if(cvPri)return v;var n=window.__wgNet;if(n&&n
    畫面內容（開場白位置＋第一則玩家訊息）沒變時，不接受 ID 變更；內容換了才換對話。 */
 var stick=null;function convFp(w){var us=(w.i>0?w.all.slice(w.i):w.all).filter(isUser);return w.run+'|'+(us.length?djb(userText(us[0]).slice(0,200)):'0')}
 function stickId(id,w,u){var fp=convFp(w);if(!stick||!id){if(id)stick={id:id,fp:fp,u:u};return id}
-if(id===stick.id){stick.fp=fp;stick.u=u;return id}
+/* 內容換成新開局、編號卻沒變：平台可能慢半拍，之後編號一改就相信它 */
+if(id===stick.id){if(fp!==stick.fp&&u===0&&stick.u>0)stick.sus=1;stick.fp=fp;stick.u=u;return id}
 /* 同一段對話繼續往下（開頭相同、訊息只增不減）就當作 ID 誤判，沿用原本的對話 */
-if(u>0&&fp===stick.fp&&u>=stick.u){stick.u=u;return stick.id}
+if(u>0&&!stick.sus&&fp===stick.fp&&u>=stick.u){stick.u=u;return stick.id}
 stick={id:id,fp:fp,u:u};return id}
-var cvLast=null,cvPrev='',cvN=0,autoK='',shut=0;function convWatch(force){if(!ready)return;var ai=msgs('.message-item.is-ai,[data-lt="message"][data-lt-role="ai"]').length;if(!ai)return;var w=welc(),u=(w.i>0?w.all.slice(w.i):w.all).filter(isUser).length,id=stickId(convId(),w,u),k=id+'|'+(u>0?1:0)+'|'+w.run;if(k!==cvPrev){cvPrev=k;cvN=0}cvN++;if(cvN<2)return;/* 新對話自動打開一次；玩家剛按過關閉就不要再彈出來 */if(u===0&&autoK!==k){autoK=k;if(!open&&Date.now()-shut>8000)setOpen(true)}if(!force&&k===cvLast)return;cvLast=k;cvId=id;send({t:'conv',id:id,u:u,run:w.run,rv:2,bak:bakGet(id),role:ROLE||'',cloud:lg('wg.cloud.code')||''})}
+/* 開場白後的第一則玩家訊息：給面板核對存檔是不是這一局的。開場白沒載入（長對話）就不給 */
+function firstT(w){if(w.i<0)return '';for(var j=w.i+1;j<=w.i+3&&j<w.all.length;j++)if(isUser(w.all[j]))return userText(w.all[j]).slice(0,300);return ''}
+var cvLast=null,cvPrev='',cvN=0,autoK='',shut=0;function convWatch(force){if(!ready)return;var ai=msgs('.message-item.is-ai,[data-lt="message"][data-lt-role="ai"]').length;if(!ai)return;var w=welc(),u=(w.i>0?w.all.slice(w.i):w.all).filter(isUser).length,id=stickId(convId(),w,u),ft=firstT(w),k=id+'|'+(u>0?1:0)+'|'+w.run+'|'+(ft?djb(ft):'');if(k!==cvPrev){cvPrev=k;cvN=0}cvN++;if(cvN<2)return;/* 新對話自動打開一次；玩家剛按過關閉就不要再彈出來 */if(u===0&&autoK!==id+w.run){autoK=id+w.run;if(!open&&Date.now()-shut>8000)setOpen(true)}if(!force&&k===cvLast)return;cvLast=k;cvId=id;send({t:'conv',id:id,u:u,run:w.run,rv:2,ft:ft,bak:bakGet(id),role:ROLE||'',cloud:lg('wg.cloud.code')||''})}
 /* 換 AI 模型（共用模組 lt-model.js，正本在 xiuxian-panel）：選模型頁期間暫停掃描對話 */
 function mpage(){return !!(window.LTModel&&LTModel.busyPage())||location.pathname.indexOf('modelSelect')>=0}
 function onMsg(e){var d=e.data;if(!d||d.lt!==1||!frame||e.source!==frame.contentWindow)return;
@@ -168,7 +171,7 @@ else if(d.t==='skipold')skipOld();
 else if(d.t==='bak')bakPut(d.conv,d.code);
 else if(d.t==='cloud'){if(d.code)ls('wg.cloud.code',d.code);else try{localStorage.removeItem('wg.cloud.code')}catch(e){}}
 else if(d.t==='fill')send({t:'fillres',s:fill(d.text,d.send,d.keep,d.safe)});
-else if(d.t==='arm'){armed=d.off?null:{obj:d.obj,tail:d.tail,pool:Array.isArray(d.pool)?d.pool:[],lk:Array.isArray(d.lk)?d.lk:[],mx:d.mx|0||6}}
+else if(d.t==='arm'){armed=d.off?null:{cv:d.cv||'',st:!!d.st,rid:d.rid||'',obj:d.obj,tail:d.tail,pool:Array.isArray(d.pool)?d.pool:[],lk:Array.isArray(d.lk)?d.lk:[],mx:d.mx|0||6}}
 else if(d.t==='ingested'){delete wait[d.id];if(d.status==='later')return;mark(d.id)}}
 window.addEventListener('message',onMsg);
 /* 站內換到另一張卡：新卡的載入片段在舊載入器還在時就跑過了（看到 WGP 就跳過），這裡幫它重跑一次 */
@@ -183,12 +186,14 @@ frame=document.createElement('iframe');frame.setAttribute('title','wg-panel');fr
 root.insertBefore(frame,root.firstChild);
 root.addEventListener('click',function(e){var f=e.target.closest('[data-f]');if(f){failHide();if(f.getAttribute('data-f')==='back')setOpen(false);else{frame.src=URL_+(URL_.indexOf('?')<0?'?':'&')+'_='+Date.now()+'&loc='+encodeURIComponent(loc());watch()}return}var b=e.target.closest('[data-b]');if(b){bOpen=b.getAttribute('data-b')==='on';ls(BUIK,bOpen?'on':'off');bcard();return}var a=e.target.closest('[data-a]');if(a)setOpen(true)});
 document.body.appendChild(root);ui();if(open)watch();try{netHook()}catch(e){}
-window.WGP={ver:'1.0',mode:MODE,dispose:dispose};
+window.WGP={ver:'1.1',mode:MODE,dispose:dispose};
 function ltmAttach(){if(window.LTModel)LTModel.attach({send:send,hide:function(){setOpen(false)}})}
 if(window.LTModel)ltmAttach();else{var lm=document.createElement('script');lm.src=URL_.replace(/\?.*$/,'')+'loader/lt-model.js?_='+Math.floor(Date.now()/600000);lm.onload=ltmAttach;document.head.appendChild(lm)}
 try{if(window.luna){
+/* 送出前再核對一次：手上的狀態不是這段對話的（剛換對話、只剩開場白、登記編號不同）就不附，免得把舊局帶進去 */
+function armOk(){try{var w=welc(),u=(w.i>0?w.all.slice(w.i):w.all).filter(isUser).length,id=stickId(convId(),w,u);if(id&&armed.cv&&id!==armed.cv)return false;if(armed.st&&w.i>=0&&u===0)return false;var m=/^【(?:開局|开局)】(?:登記編號|登记编号)\s*([A-Z0-9]{5})/.exec(firstT(w));if(m&&m[1]!==armed.rid)return false}catch(e){}return true}
 var bsHook=function(t){try{
-if(typeof t!=='string'||!t.trim()||t.indexOf(OPN)>=0||!armed)return t;
+if(typeof t!=='string'||!t.trim()||t.indexOf(OPN)>=0||!armed||!armOk())return t;
 var L=loreAdd(armed,t),out=t+'\n\n'+OPN+JSON.stringify(L.obj)+CLS+armed.tail;send({t:'consumed',lore:L.keys});wOn();return out}catch(e){return t}};
 if(typeof luna.beforeSend==='function'){luna.beforeSend(bsHook);
 /* 從別張卡換過來時，舊載入器 dispose 會把掛鉤清掉：稍後重掛（已附狀態的訊息會跳過，不會附兩次） */
