@@ -13,7 +13,7 @@
   function post(m) { if (m.t === 'brief' && m.data) m.hz = JSON.parse(WG.t2s(JSON.stringify(m.data))); if (DEMO) return demoHandle(m); try { parent.postMessage(Object.assign({ lt: 1 }, m), '*'); } catch (e) {} }
   window.addEventListener('message', function (e) {
     var d = e.data; if (!d || d.lt !== 1) return;
-    if (d.t === 'hist') { hist = d.items || []; hist.forEach(function (h) { if (h.r === 'a' && h.b) h.b = WG.noLeak(h.b); }); renderStream(); setBusy(!!d.busy); if (!d.busy) { stPlace(); clearTimeout(fmtT); fmtT = setTimeout(fmtCheck, 2500); } }
+    if (d.t === 'hist') { hist = d.items || []; histTag = { cv: d.cv, ft: d.ft }; hist.forEach(function (h) { if (h.r === 'a' && h.b) h.b = WG.noLeak(h.b); }); renderStream(); setBusy(!!d.busy); if (!d.busy) { stPlace(); clearTimeout(fmtT); fmtT = setTimeout(fmtCheck, 2500); } }
     else if (d.t === 'busy') setBusy(!!d.on);
     else if (d.t === 'loc') WG.zh.site(d.v);
     else if (typeof d.t === 'string' && d.t.indexOf('model:') === 0 && window.LTModelUI) { LTModelUI.handle(d); cfModelTxt(); }
@@ -112,9 +112,11 @@
     if (s.imp) return true;
     if (r) return s.rid === r;
     if (s.own || s.rid) return false;
-    m = /^【开局】姓名[:：](.*?)(性别|年龄)[:：]/.exec(normT(ft));   /* 0.4.8 以前開的局：只能比姓名 */
+    m = /^【开局】姓名[:：](.*?)(性别|年龄)[:：]/.exec(normT(ft));   /* 0.4.7 以前開的局：只能比姓名 */
     return !m || !s.player || m[1] === normT(s.player.name);
   }
+  /* 載入器送來的內容是不是手上這份存檔的：換對話時畫面先換、存檔晚一兩秒才換，這段空檔不能寫入（0.4.9）。舊載入器沒有 cv，照舊 */
+  function mineMsg(d) { return !!S && (d.cv === undefined || ((!d.cv || d.cv === rawConv) && (!d.ft || fits(S, d.ft)))); }
   function bindTo(s) { var r = ridOf(curFt); if (curFt) { s.own = ownOf(curFt); delete s.imp; if (s.rid !== r) s.rid = r || undefined; } else { delete s.own; delete s.rid; s.imp = 1; } }
   /* 登記編號相同的存檔（平台後來才給對編號、或複製出來的對話） */
   function findRid(r) {
@@ -180,7 +182,7 @@
       RW.load();
       /* 換到有存檔的對話：上一個對話留下的視窗（例如登記表）要關掉 */
       if (s && !same) closeModal();
-      if (s) { S = E.migrate(s); WG.img.retryFailed(S); render(); arm(); post({ t: 'brief', data: E.brief(S), conv: conv }); WG.img.sync(S); resume(); cloudCheck(); return; }
+      if (s) { S = E.migrate(s); WG.img.retryFailed(S); stPlace(); render(); arm(); post({ t: 'brief', data: E.brief(S), conv: conv }); WG.img.sync(S); resume(); cloudCheck(); return; }
       S = null; render(); arm();
       if (u === 0) openCreate(); else if (foreign && conv.indexOf('~') > 0) openForeign(foreign); else openNoSave();
   }
@@ -206,7 +208,7 @@
   function parseBlock(text) { return WG.parseBlock(text); }
   function onEvents(d) {
     /* AI 還在打字時不讀：半截的區塊會被修復成「完整」的，打完又再套用一次 */
-    if (!S || busy) { post({ t: 'ingested', id: d.id, status: 'later' }); return; }
+    if (!S || busy || !mineMsg(d)) { post({ t: 'ingested', id: d.id, status: 'later' }); return; }
     var j = parseBlock(d.text);
     if (!j) { post({ t: 'ingested', id: d.id, status: 'ok' }); toast('⚠ 這回合的帳目格式壞了，沒有記到；可以重說一次，或按「✏ 修改」補上'); return; }
     /* 已經套用過的回覆不重套（換裝置、雲端載入、重新整理後載入器沒記到時） */
@@ -270,7 +272,8 @@
 
   /* 天數、時段、地點、天氣以正文的時空列為準（AI 常漏送 time、go 事件） */
   function stPlace() {
-    if (!S || S.phase !== 'play' || S.dead) return;
+    if (!S || S.phase !== 'play' || S.dead || !mineMsg(histTag)) return;
+    if (!hist.some(function (h) { return h.r === 'u'; })) return;   /* 只有開場白：它的時空列是「？？？」，不是目前地點 */
     var last = null;
     for (var i = hist.length - 1; i >= 0; i--) if (hist[i].r === 'a') { last = hist[i]; break; }
     var st = last && (last.b || []).filter(function (b) { return b.k === 'st'; }).pop();   /* 一則回覆跨了兩幕：以最後一條為準 */
@@ -279,9 +282,9 @@
   }
 
   /* 最新一則回覆少了什麼就在下一則訊息提醒 AI；同一則只提醒一次 */
-  var fmtT = 0;
+  var fmtT = 0, histTag = {};
   function fmtCheck() {
-    if (!S || S.phase !== 'play' || S.dead || busy || !hist.length || !hist.some(function (h) { return h.r === 'u'; })) return;
+    if (!S || !mineMsg(histTag) || S.phase !== 'play' || S.dead || busy || !hist.length || !hist.some(function (h) { return h.r === 'u'; })) return;
     var last = hist[hist.length - 1]; if (!last || last.r !== 'a' || !last.tg) return;
     var bl = last.b || [], tg = last.tg, miss = [], txt = bl.filter(function (b) { return b.k === 'p' || b.k === 'd'; }).map(function (b) { return b.t; }).join('');
     var sig = txt.length + ':' + ((bl[0] && bl[0].t) || '').slice(0, 30) + txt.slice(0, 20); if (S.fmtSig === sig) return;

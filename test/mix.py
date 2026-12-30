@@ -64,4 +64,17 @@ with sync_playwright() as p:
     ok(T(f, '還沒有角色') and 'pri' in f.get_attribute('#nsNew', 'class') and 'pri' not in f.get_attribute('#nsLast', 'class'), '「登記新角色」是主按鈕')
     dlg['ok'] = False; f.click('#nsLast'); pg.wait_for_timeout(1500); ok(me(f) != '老玩家', '搬舊進度要先確認'); dlg['ok'] = True
     f.click('#nsLast'); pg.wait_for_timeout(1500); ok(me(f) == '老玩家', '確認後可以搬'); native(pg, '繼續'); ok('老玩家' in sent(pg), '搬過來後正常附狀態'); pg.wait_for_timeout(4000); ok(me(f) == '老玩家' and not T(f, '另一局'), '搬過來的不會被誤判')
+    # E 兩局來回切換：畫面先換、存檔晚一兩秒才換，天數、地點、帳目不能寫進另一局
+    val = lambda f, c: f.evaluate("async c => { var s = await WG.store.get('conv:' + c); return s && [s.player.name, s.place, WG.engine ? '' : '', s.time.d, s.items.map(i => i.name).join(), JSON.stringify(s.res || s.vals || {})]; }", c)
+    ST0 = '<div class="message-item is-ai"><div class="message-bubble"><p class="hc-st">轉生前夜｜？？？｜？？？｜？？？</p><p class="hc-p">你的轉生登記還沒有填。</p></div></div>'
+    pg, f = start(b, 'E1'); chat(pg, ST0); pg.wait_for_timeout(1500); reg(pg, f, '甲局')
+    for t in ('走', '進城'): f.fill('#input', t); f.press('#input', 'Enter'); pg.wait_for_timeout(3500)
+    a1 = val(f, 'E1'); A = chat(pg); print('   甲', a1)
+    nid(pg, 'E2'); chat(pg, ST0); pg.wait_for_timeout(5000); a2 = val(f, 'E1'); ok(a2 == a1, '開新對話：甲局的地點天數沒被開場白蓋掉 ' + str(a2))
+    reg(pg, f, '乙局', 5000); b1 = val(f, 'E2'); B = chat(pg); print('   乙', b1)
+    A2 = A + '<div class="message-item is-user"><div class="message-bubble">再走</div></div><div class="message-item is-ai"><div class="message-bubble"><p class="hc-st">異世界第9天｜夜晚｜王都・城門｜雪</p><p class="hc-p">城門前排著隊，這段是還沒登記過的回覆。</p><div class="wg-ev" style="display:none">{"protocol":"wg/v1","events":[{"type":"item","name":"甲局的寶石","cat":"貴重物"},{"type":"earn","coins":{"金幣":3}}]}</div></div></div>'
+    nid(pg, 'E1'); chat(pg, A2); pg.wait_for_timeout(6000); b2 = val(f, 'E2'); ok(b2 == b1, '切回甲局：乙局沒被寫進甲局的天數、地點、物品 ' + str(b2)); a3 = val(f, 'E1'); ok('甲局的寶石' in a3[4] and a3[1].startswith('王都'), '甲局自己有收到 ' + str(a3))
+    nid(pg, 'E2'); chat(pg, B); pg.wait_for_timeout(5000); ok(val(f, 'E1') == a3 and val(f, 'E2')[:5] == b1[:5] and me(f) == '乙局', '再切回乙局，兩局都沒變')
+    # 編號沒更新、只有畫面換了
+    chat(pg, A2); pg.wait_for_timeout(6000); ok(val(f, 'E2')[:5] == b1[:5], '編號一直停在乙局：乙局仍沒被寫入')
 print('錯誤：', errs or '無'); print('失敗', bad)

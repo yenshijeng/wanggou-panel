@@ -70,12 +70,14 @@ function atEnd(){var a=allMsgs(),m=a[a.length-1];if(!m)return true;var e=m.paren
 d=document.scrollingElement||document.documentElement;if(d&&d.scrollHeight>d.clientHeight+20)return d.scrollHeight-d.scrollTop-d.clientHeight<Math.max(1200,d.clientHeight*2);return true}
 /* 可以收事件的 AI 回覆：倒數第二則玩家訊息之後的（最新一回合，加上前一回合以免玩家很快送出下一句而漏收） */
 function evFrom(all){var n=0;for(var j=all.length-1;j>=0;j--){if(isUser(all[j])&&++n===2)return j}return -1}
+/* 這份內容屬於哪個對話：換對話時畫面先換、面板的存檔晚一兩秒才換，面板靠這個判斷能不能寫進手上的存檔 */
+function tagW(w){var u=(w.i>0?w.all.slice(w.i):w.all).filter(isUser).length;return {cv:stickId(convId(),w,u)||'',ft:firstT(w),u:u}}
 function scan(){if(!ready||!atEnd())return;
 var nodes=[].slice.call(document.querySelectorAll('pre code,.wg-ev')).filter(function(c){return !root.contains(c)});
-var w=welc(),W=w.el,F=evFrom(w.all);
+var w=welc(),W=w.el,F=evFrom(w.all),tg=null;
 nodes.forEach(function(c){var t=c.textContent||'';if(t.indexOf(OPN)>=0)return;if(!RX.test(t)&&!((' '+(c.className||'')+' ').indexOf(' language-wg ')>=0&&/"type"\s*:/.test(t)))return;
 var mm=c.closest('.message-item,[data-lt="message"]');if(mm&&isUser(mm))return;if(mm&&before(mm,W))return;if(mm&&w.all.indexOf(mm)<=F)return;
-var x=evInfo(c,mm),k=x.k,ko=evKeyOld(c,mm);if(seen[ko]&&!seen[k]){mark(k);sigPut(x)}if(seen[k]||wait[k])return;wait[k]=1;sigPut(x);var q=mm?befOf(mm,w):{};send({t:'events',id:k,alt:ko,text:t,pu:mm?puOf(mm,w.all):'',bf:q.bf||[],uf:q.uf||'',lt:q.lt||0})})}
+var x=evInfo(c,mm),k=x.k,ko=evKeyOld(c,mm);if(seen[ko]&&!seen[k]){mark(k);sigPut(x)}if(seen[k]||wait[k])return;wait[k]=1;sigPut(x);var q=mm?befOf(mm,w):{};tg=tg||tagW(w);send({t:'events',cv:tg.cv,ft:tg.ft,id:k,alt:ko,text:t,pu:mm?puOf(mm,w.all):'',bf:q.bf||[],uf:q.uf||'',lt:q.lt||0})})}
 /* 回溯／重說／改寫偵測（共用模組 LTRewind，正本在 xiuxian-panel）：events 帶 pu（前一則玩家訊息＋再前一則 AI 開頭的指紋），每秒算畫面上的指紋清單，穩定 3 秒才送 tl */
 /* 一則回覆有兩個區塊時（AI 寫到一半重寫），以最後一個為準 */
 function evNode(m){var a=[].slice.call(m.querySelectorAll('pre code,.wg-ev'));for(var i=a.length-1;i>=0;i--){var c=a[i],t=c.textContent||'';if(t.indexOf(OPN)>=0)continue;if(RX.test(t)||((' '+(c.className||'')+' ').indexOf(' language-wg ')>=0&&/"type"\s*:/.test(t)))return c}return null}
@@ -136,8 +138,8 @@ function userText(m){var t=vtxt(bodyEl(m)),i=t.indexOf(OPN);if(i>=0)t=t.slice(0,
 function histScan(){if(!ready)return;
 var w=welc(),all=w.i>0?w.all.slice(w.i):w.all;
 var items=[];all.slice(-40).forEach(function(m){if(isUser(m)){var t=userText(m);if(t)items.push({r:'u',t:t})}else{var b=parseMsg(m);if(b.length){var bb=bodyEl(m);items.push({r:'a',b:b,tg:{p:!!bb.querySelector('.hc-p,.hc-d'),b:!!bb.querySelector('hc-btn'),s:!!bb.querySelector('.hc-st'),e:!!evNode(m)}})}}});
-var sig=djb(JSON.stringify(items))+':'+items.length;
-if(sig!==histSig){histSig=sig;send({t:'hist',items:items,busy:waiting})}}
+var tg=tagW(w),sig=djb(JSON.stringify(items))+':'+items.length+':'+tg.cv;
+if(sig!==histSig){histSig=sig;send({t:'hist',items:items,busy:waiting,cv:tg.cv,ft:tg.ft})}}
 /* 對話 ID：沿用 v1.3 */
 function cvWalkV(vn,d,o){if(!vn||d>400||typeof vn!=='object')return;if(vn.component){cvWalkI(vn.component,d+1,o);return}if(vn.suspense&&vn.suspense.activeBranch)cvWalkV(vn.suspense.activeBranch,d+1,o);if(Array.isArray(vn.children))for(var i=0;i<vn.children.length;i++)cvWalkV(vn.children[i],d+1,o)}
 /* 手機版（2026-12 起）聊天頁元件沒有名字，只剩記憶面板 MemoryPanel 帶 conversationId：當備用，往上找帶 roleId 的聊天頁來判斷是不是這張卡、有沒有停用 */
@@ -186,7 +188,7 @@ frame=document.createElement('iframe');frame.setAttribute('title','wg-panel');fr
 root.insertBefore(frame,root.firstChild);
 root.addEventListener('click',function(e){var f=e.target.closest('[data-f]');if(f){failHide();if(f.getAttribute('data-f')==='back')setOpen(false);else{frame.src=URL_+(URL_.indexOf('?')<0?'?':'&')+'_='+Date.now()+'&loc='+encodeURIComponent(loc());watch()}return}var b=e.target.closest('[data-b]');if(b){bOpen=b.getAttribute('data-b')==='on';ls(BUIK,bOpen?'on':'off');bcard();return}var a=e.target.closest('[data-a]');if(a)setOpen(true)});
 document.body.appendChild(root);ui();if(open)watch();try{netHook()}catch(e){}
-window.WGP={ver:'1.1',mode:MODE,dispose:dispose};
+window.WGP={ver:'1.2',mode:MODE,dispose:dispose};
 function ltmAttach(){if(window.LTModel)LTModel.attach({send:send,hide:function(){setOpen(false)}})}
 if(window.LTModel)ltmAttach();else{var lm=document.createElement('script');lm.src=URL_.replace(/\?.*$/,'')+'loader/lt-model.js?_='+Math.floor(Date.now()/600000);lm.onload=ltmAttach;document.head.appendChild(lm)}
 try{if(window.luna){
