@@ -3,8 +3,9 @@
    物品：名稱比對關鍵字，名稱結尾的詞優先，再來字數多的，都沒中就用分類圖。 */
 window.WG = window.WG || {};
 (function () {
-  var V = '1';
+  var V = '2';
   var PLAYER = [['player_a', 32], ['player_d', 36], ['player_b', 40], ['player_e', 45], ['player_c', 50], ['player_f', 55]];
+  var PLAYER_F = [['player_g', 32], ['player_h', 36], ['player_i', 41], ['player_j', 45], ['player_k', 50], ['player_l', 55]];
   /* 專屬頭像（原創角色） */
   var OWN = { '瑟琳妲': 'selinda', '哈維斯': 'selinda', '奧芙蕾': 'aufrey', '諾瓦索': 'aufrey', '托爾芙': 'tolf', '賽菲亞': 'sephia', '朵恩': 'sephia', '葛露妮雅': 'grunia', '奧斯加': 'oskar', '格雷夫': 'oskar' };
   /* 世界書其他人物：對到通用頭像 */
@@ -15,7 +16,7 @@ window.WG = window.WG || {};
     '桑巴克': 'cook', '卡爾頓': 'mage_m', '梅麗莎': 'mage_f', '尤福比亞': 'noble_m', '索巴納公爵': 'noble_m', '屠龍者': 'adv_m', '雷蘭': 'mage_f', '尤利烏斯': 'noble_m', '多坎': 'dwarf_m', '納斯塔奇姆侯爵': 'noble_m',
     '米克子': 'cat_f', '黑皮子': 'cat_f', '塞特拉': 'elf_f', '阿斯克勒庇俄斯': 'noble_m', '艾麗卡': 'hf_child', '尼亞尼亞斯': 'cat_m', '修洛': 'merch_m', '瑪格麗特': 'merch_f', '緋扇': 'dwarf_m', '正樹': 'hm_mid', '阿爾斯特羅梅利亞': 'noble_f'
   };
-  var AV = 'player_a player_b player_c player_d player_e player_f selinda aufrey tolf sephia grunia oskar hm_child hf_child hm_young hf_young hm_mid hf_mid hm_old hf_old merch_m merch_f noble_m noble_f knight_m knight_f guard maid mage_m mage_f mage_old smith cook adv_m adv_f bandit clerk cat_m cat_f tiger_m tiger_f dog_m dog_f dwarf_m dwarf_f elf_m elf_f bigcat wolf horse'.split(' ');
+  var AV = 'player_a player_b player_c player_d player_e player_f player_g player_h player_i player_j player_k player_l selinda aufrey tolf sephia grunia oskar hm_child hf_child hm_young hf_young hm_mid hf_mid hm_old hf_old merch_m merch_f noble_m noble_f knight_m knight_f guard maid mage_m mage_f mage_old smith cook adv_m adv_f bandit clerk cat_m cat_f tiger_m tiger_f dog_m dog_f dwarf_m dwarf_f elf_m elf_f bigcat wolf horse'.split(' ');
   var IT = {
     water: '礦泉水 飲用水 瓶裝水 純水 水', cupnoodle: '杯麵 泡麵 拉麵 速食麵 即食麵 烏龍麵 麵', canned: '罐頭 罐詰 鮪魚罐 肉罐', rice: '白米 大米 飯糰 米飯 米', bread: '麵包 吐司 餅乾 麥片 燕麥 麵粉 小麥', curry: '咖哩 咖哩塊 咖哩粉', sweets: '糖果 巧克力 點心 零食 甜點 軟糖 口香糖', cake: '蛋糕', pudding: '布丁 果凍', coffee: '咖啡 即溶咖啡', tea: '茶葉 茶包 紅茶 綠茶 茶', beer: '啤酒', liquor: '威士忌 白蘭地 燒酒 烈酒 伏特加 蒸餾酒', wine: '葡萄酒 紅酒 麥酒 酒',
     spice: '胡椒 香料 辣椒粉 肉桂 花椒', sugar: '砂糖 白糖 黑糖 糖', salt: '食鹽 精鹽 岩鹽 鹽巴 鹽', sauce: '醬油 番茄醬 美乃滋 蛋黃醬 味噌 醬料 食用油 沙拉油 橄欖油 醋', meat: '豬肉 牛肉 雞肉 狼肉 鹿肉 兔肉 香腸 火腿 培根 肉乾 肉塊 肉', fish: '鱒魚 虹鱒 鮮魚 魚乾 魚', smoked: '煙燻三文魚 煙燻鮭魚 燻魚 三文魚 鮭魚', veg: '蔬菜 高麗菜 洋蔥 胡蘿蔔 馬鈴薯 番茄 青菜', fruit: '水果 林卡 林約 林茲 蘋果 香蕉 橘子 果實 果乾', egg: '雞蛋 水煮蛋 蛋', milk: '牛奶 起司 奶油 奶粉 乳酪', soup: '濃湯 湯 燉菜 火鍋',
@@ -80,12 +81,12 @@ window.WG = window.WG || {};
   }
   function playerCode(p) {
     if (p && p.pic && AV.indexOf(p.pic) >= 0) return p.pic;
-    var a = (p && +p.age) || 38, b = PLAYER[0]; PLAYER.forEach(function (x) { if (Math.abs(x[1] - a) < Math.abs(b[1] - a)) b = x; }); return b[0];
+    var a = (p && +p.age) || 38, L = p && p.gender === '女' ? PLAYER_F : PLAYER, b = L[0]; L.forEach(function (x) { if (Math.abs(x[1] - a) < Math.abs(b[1] - a)) b = x; }); return b[0];
   }
   var DUR = 'generator lantern flashlight stove tent phone camera printer radio binoculars watch calculator bicycle cart motorcycle truck excavator boat container hammer saw axe machete shovel screwdriver drill chainsaw weldor pump pot kettle knife mirror chair bed heater fridge fan solar sword rustsword greatsword dagger spear bow crossbow shield armor staff grimoire wand helmet lifevest sleepingbag bag hoe net trap instrument cert'.split(' ');
   WG.img = {
     durable: function (it) { return DUR.indexOf(itemCode(it)) >= 0; },
-    PLAYER: PLAYER.map(function (x) { return x[0]; }), AV: AV, IT: ORDER,
+    players: function (g) { return (g === '女' ? PLAYER_F : PLAYER).map(function (x) { return x[0]; }); }, AV: AV, IT: ORDER,
     av: function (c) { return url('av', c); }, npc: function (n, v) { return url('av', npcCode(n, v)); }, player: function (p) { return url('av', playerCode(p)); }, item: function (it) { return sprite(itemCode(it)); },
     npcCode: npcCode, playerCode: playerCode, itemCode: itemCode,
     sync: function () {}, retryFailed: function () {}, pending: function () { return 0; }, onDone: function () {}

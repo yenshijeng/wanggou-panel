@@ -738,7 +738,7 @@ WG.engine = (function () {
   function stale(s, q) { return !q.done && q.at != null && (s.turns | 0) - q.at >= STALE; }
   function compactWG(s) {
     var p = s.player, o = {
-      '我': [p.name, p.age + '歲', p.who].filter(Boolean).join('／'),
+      '我': [p.name, p.gender === '女' ? '女' : '男', p.age + '歲', p.who].filter(Boolean).join('／'),
       '時間': timeLabel(s), '地點': s.place || '未定',
       '餘額': s.res.pt + ' pt',
       '錢包': coinList().filter(function (d) { return s.res[d.key]; }).map(function (d) { return zw(d.name) + ' ' + s.res[d.key]; }).join('、') || '沒有硬幣',

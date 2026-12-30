@@ -462,10 +462,10 @@
   /* 換頭像 */
   function openPic() {
     if (!S) return; var cur = WG.img.playerCode(S.player);
-    modal('<h3>換頭像</h3><div class="pics" id="pics">' + picBtns(cur) + '</div>');
+    modal('<h3>換頭像</h3><div class="pics" id="pics">' + picBtns(cur, S.player.gender) + '</div>');
     $('pics').onclick = function (e) { var b = e.target.closest('[data-pic]'); if (!b) return; S.player.pic = b.dataset.pic; save(); render(); closeModal(); };
   }
-  function picBtns(cur) { return WG.img.PLAYER.map(function (c) { return '<button type="button" data-pic="' + c + '"' + (c === cur ? ' class="on"' : '') + '><img src="' + WG.img.av(c) + '" alt=""></button>'; }).join(''); }
+  function picBtns(cur, g) { return WG.img.players(g).map(function (c) { return '<button type="button" data-pic="' + c + '"' + (c === cur ? ' class="on"' : '') + '><img src="' + WG.img.av(c) + '" alt=""></button>'; }).join(''); }
   /* 改名／合併：劇情裡取了名字、或 AI 用新名字另建了一筆時用；下回合告訴 AI */
   function openRename(n) {
     if (!S || !S.npcs[n]) return;
@@ -1004,13 +1004,14 @@
   /* ---------- 開局表單 ---------- */
   var cf = null;
   function openCreate() {
-    cf = cf || { name: '', age: 38, look: '', job: WG.JOBS[0].name, custom: '' };
+    cf = cf || { name: '', gender: '男', age: 38, look: '', job: WG.JOBS[0].name, custom: '' };
     modal('<div class="cc reg"><h3>📋 轉生登記</h3><p class="small">最後的記憶很普通：一個尋常的日子，一個在日本鄉下過日子的中年人。然後，什麼都沒有了。</p>' +
       (CL && !DEMO ? '<p class="small">在別的裝置玩過、想接著玩？<button class="btn sm" id="cfCloud" type="button">從雲端載入</button></p>' : '') +
-      '<div class="rg"><div class="rg-a"><div class="row2"><div class="fld"><label>姓名</label><input id="cfName" maxlength="12" value="' + esc(cf.name) + '" placeholder="例：濱田健一"></div>' +
+      '<div class="rg"><div class="rg-a"><div class="row2"><div class="fld"><label>姓名</label><input id="cfName" maxlength="12" value="' + esc(cf.name) + '" placeholder="' + sexEg('name') + '"></div>' +
       '<div class="fld"><label>年齡 <small>（30～55）</small></label><input id="cfAge" type="number" inputmode="numeric" min="30" max="55" value="' + esc(cf.age) + '"></div></div>' +
-      '<div class="fld"><label>外貌 <small>（一句話，可空）</small></label><input id="cfLook" maxlength="60" value="' + esc(cf.look) + '" placeholder="例：微胖、戴眼鏡、下巴有鬍渣"></div>' +
-      '<div class="fld"><label>頭像 <small>（之後點頭像可以換）</small></label><div class="pics" id="cfPics">' + picBtns(cf.pic || WG.img.playerCode({ age: cf.age })) + '</div></div>' +
+      '<div class="fld"><label>性別 <small>（決定別人怎麼稱呼你）</small></label><span id="cfSex" class="lenseg">' + ['男', '女'].map(function (g) { return '<button type="button" class="btn sm' + (cf.gender === g ? ' on' : '') + '" data-sex="' + g + '" aria-pressed="' + (cf.gender === g) + '">' + g + '</button>'; }).join(' ') + '</span></div>' +
+      '<div class="fld"><label>外貌 <small>（一句話，可空）</small></label><input id="cfLook" maxlength="60" value="' + esc(cf.look) + '" placeholder="' + sexEg('look') + '"></div>' +
+      '<div class="fld"><label>頭像 <small>（之後點頭像可以換）</small></label><div class="pics" id="cfPics">' + picBtns(cf.pic || WG.img.playerCode({ age: cf.age, gender: cf.gender }), cf.gender) + '</div></div>' +
       '</div><div class="rg-b"><div class="fld"><label>轉生前的職業 <small>（決定你做什麼比較順手）</small></label><div class="jobs" id="cfJobs">' +
       WG.JOBS.map(function (j) { return '<button type="button" data-job="' + j.name + '"' + (cf.job === j.name ? ' class="on"' : '') + '><b>' + j.name + '</b><span>◎ ' + j.good + '</span><span class="bad">△ ' + j.bad + '</span></button>'; }).join('') +
       '<button type="button" data-job="自訂"' + (cf.job === '自訂' ? ' class="on"' : '') + '><b>自訂</b><span>自己寫，擅長與不擅長由 AI 依常識判斷</span></button></div>' +
@@ -1019,7 +1020,13 @@
       '<div class="fld"><label>正文篇幅 <small>（之後能在 ☰ 換）</small></label><span id="cfLen">' + lenHtml() + '</span></div></div></div>' +
       '<div class="nav"><button class="btn" data-a="min">回聊天</button><button class="btn pri" id="cfGo">確認，開始異世界生活</button></div></div>', true);
     $('cfPics').onclick = function (e) { var b = e.target.closest('[data-pic]'); if (!b) return; cf.pic = b.dataset.pic; [].forEach.call(this.children, function (x) { x.classList.toggle('on', x === b); }); };
-    $('cfAge').addEventListener('change', function () { if (!cf.pic) $('cfPics').innerHTML = picBtns(WG.img.playerCode({ age: this.value })); });
+    $('cfAge').addEventListener('change', function () { if (!cf.pic) $('cfPics').innerHTML = picBtns(WG.img.playerCode({ age: this.value, gender: cf.gender }), cf.gender); });
+    $('cfSex').onclick = function (e) {
+      var b = e.target.closest('[data-sex]'); if (!b || b.dataset.sex === cf.gender) return; cf.gender = b.dataset.sex; cf.pic = '';
+      [].forEach.call(this.querySelectorAll('button'), function (x) { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
+      $('cfName').placeholder = sexEg('name'); $('cfLook').placeholder = sexEg('look');
+      $('cfPics').innerHTML = picBtns(WG.img.playerCode({ age: $('cfAge').value, gender: cf.gender }), cf.gender);
+    };
     $('cfJobs').onclick = function (e) {
       var b = e.target.closest('[data-job]'); if (!b) return; cf.job = b.dataset.job;
       [].forEach.call(this.children, function (x) { x.classList.toggle('on', x === b); });
@@ -1034,12 +1041,13 @@
       if (!cf.name) { $('cfName').focus(); return toast('請填姓名'); }
       if (!(cf.age >= 30 && cf.age <= 55)) { $('cfAge').focus(); return toast('年齡要在 30～55 之間'); }
       if (cf.job === '自訂' && !cf.custom) { $('cfCustom').focus(); return toast('請描述你的前職'); }
-      var ln = lenSel(); S = E.createWG({ name: cf.name, age: cf.age, look: cf.look, job: cf.job, custom: cf.custom, gender: '男', who: cf.job === '自訂' ? cf.custom : cf.job }, conv, MODE); S.len = ln;
+      var ln = lenSel(); S = E.createWG({ name: cf.name, age: cf.age, look: cf.look, job: cf.job, custom: cf.custom, gender: cf.gender, who: cf.job === '自訂' ? cf.custom : cf.job }, conv, MODE); S.len = ln;
       if (cf.pic) S.player.pic = cf.pic;
       S.uSeen = userCnt; S.runSig = curRun; RW.clear(); post({ t: 'skipold' });
       closeModal(); save(); render(); renderStream(); sendOpen();
     };
   }
+  function sexEg(k) { return cf.gender === '女' ? (k === 'name' ? '例：濱田惠子' : '例：短髮、戴眼鏡、眼角有細紋') : (k === 'name' ? '例：濱田健一' : '例：微胖、戴眼鏡、下巴有鬍渣'); }
   function keepForm() {
     if (!$('cfName')) return;
     cf.name = $('cfName').value.replace(/[\s【】「」｜|]+/g, ' ').trim(); cf.age = Math.round(num($('cfAge').value, 0));
@@ -1058,6 +1066,7 @@
     var h = '<div class="cc ed"><h3>✏ 手動修改</h3><p class="small">AI 漏記或記錯時在這裡修正；改動會寫進紀事。</p>' +
       '<div class="row2"><div class="fld"><label>地點</label><input id="edPlace" maxlength="30" value="' + esc(S.place) + '"></div>' +
       '<div class="fld"><label>狀態</label><select id="edHurt">' + pk.hurt.map(function (x) { return '<option' + (x === S.hurt ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('') + '</select></div></div>' +
+      '<div class="row2"><div class="fld"><label>性別</label><select id="edSex">' + ['男', '女'].map(function (g) { return '<option' + (g === (S.player.gender || '男') ? ' selected' : '') + '>' + g + '</option>'; }).join('') + '</select></div><div class="fld"><label>外貌</label><input id="edLook" maxlength="60" value="' + esc(S.player.look) + '"></div></div>' +
       '<div class="grid2"><div><h4>資源</h4>' + pk.res.map(function (r) { return '<div class="er"><span class="en2">' + esc(r.name) + '</span><input class="ev" type="number" data-res="' + r.key + '" value="' + S.res[r.key] + '"></div>'; }).join('') + '</div>' +
       '<div><h4>屬性</h4>' + pk.stats.map(function (d) {
         return '<div class="er"><span class="en2">' + esc(d.name) + '</span>' + (d.kind === 'ladder' ? '<select data-stat="' + d.key + '">' + d.steps.map(function (st, i) { return '<option value="' + i + '"' + (i === (S.stats[d.key] | 0) ? ' selected' : '') + '>' + esc(st) + '</option>'; }).join('') + '</select>' :
@@ -1083,6 +1092,9 @@
     var pk = S.pack, ch = [], q = function (s) { return document.querySelectorAll('#mBody ' + s); };
     var pl = $('edPlace').value.trim(); if (pl !== S.place) { ch.push('地點→' + pl); S.place = pl; }
     var hu = $('edHurt').value; if (hu !== S.hurt) { ch.push('狀態→' + hu); S.hurt = hu; }
+    var sx = $('edSex').value, lk = $('edLook').value.trim();
+    if (sx !== (S.player.gender || '男')) { ch.push('性別→' + sx); S.player.gender = sx; delete S.player.pic; addFix('玩家的性別是' + sx + '，之後的稱呼、體態與旁人的反應都照這個寫，不解釋'); }
+    if (lk !== (S.player.look || '')) { ch.push('外貌→' + (lk || '未描述')); S.player.look = lk; }
     [].forEach.call(q('[data-res]'), function (el) { var k = el.dataset.res, v = Math.max(0, Math.round(num(el.value, S.res[k]))); if (v !== S.res[k]) { ch.push(pk.res.filter(function (r) { return r.key === k; })[0].name + '→' + v); S.res[k] = v; } });
     [].forEach.call(q('[data-stat]'), function (el) {
       var d = E.statDef(S, el.dataset.stat), v = num(el.value, S.stats[d.key]);

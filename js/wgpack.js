@@ -39,7 +39,7 @@ WG.FAME = ['無名小卒', '小有名氣', '有人打聽', '被盯上', '貴族�
 /* 【開局】訊息：開局表單的內容 */
 WG.openMsg = function (S) {
   var p = S.player, j = WG.JOBS.filter(function (x) { return x.name === p.who; })[0];
-  return ['【開局】', '姓名：' + p.name, '年齡：' + p.age, '外貌：' + (p.look || '普通的中年大叔'),
+  return ['【開局】', '姓名：' + p.name, '性別：' + (p.gender === '女' ? '女' : '男'), '年齡：' + p.age, '外貌：' + (p.look || (p.gender === '女' ? '普通的中年女性' : '普通的中年大叔')),
     '前職：' + p.who + (j ? '（擅長' + j.good + '；不擅長' + j.bad + '）' : '（自訂，擅長與不擅長依常識判斷）'),
     '請從針葉林空地醒來寫起。身上只有轉生前的便服，餘額 0 pt，沒有硬幣。'].join('\n');
 };

@@ -8,6 +8,12 @@
   "player_d": "A Japanese man in his mid thirties wearing thin-framed glasses, side-parted black hair, slim face, wearing a beige cardigan over a light shirt, thoughtful expression.",
   "player_e": "A sturdy Japanese man in his mid forties, crew cut, tanned square face, short trimmed beard, wearing a brown canvas work jacket, confident grin.",
   "player_f": "A Japanese man in his mid fifties, swept-back salt-and-pepper hair, neat grey mustache, wearing a dark charcoal sweater, composed experienced expression.",
+  "player_g": "A Japanese woman in her early thirties, chin-length black bob hair, natural makeup, wearing a plain grey zip-up work jacket over a white T-shirt, slightly bewildered smile.",
+  "player_h": "A Japanese woman aged thirty-six wearing thin-framed glasses, dark brown hair in a loose low ponytail, slim adult face, wearing a beige cardigan over a light blouse, thoughtful expression.",
+  "player_i": "A mature Japanese woman aged forty-two, shoulder-length dark brown hair tucked behind one ear, faint smile lines, adult face, wearing a navy blue button-up shirt with collar, relaxed friendly expression.",
+  "player_j": "A sturdy Japanese woman in her mid forties, black hair tied up in a short practical ponytail, tanned face, light crow's feet, wearing a brown canvas work jacket, confident grin.",
+  "player_k": "A middle-aged Japanese woman aged fifty, short wavy hair with visible grey streaks, laugh lines and crow's feet, calm dependable face, wearing a dark olive outdoor jacket, quiet warm smile.",
+  "player_l": "A Japanese woman in her mid fifties, salt-and-pepper hair in a neat low bun, visible laugh lines, wearing a dark charcoal sweater with a small pendant, composed experienced expression.",
   "selinda": "A 28-year-old woman market official, dark brown hair in a low bun, sharp punctual eyes, neat cream blouse and dark brown vest with a small plain bronze guild pin on the cuff, holding a wooden ledger board against her chest, crisp professional expression.",
   "aufrey": "A 35-year-old woman warehouse manager in a medieval fantasy town, short dark ash hair, lean mature face, focused eyes, dark wool medieval long coat with brass clasps over a white high collar, ink-stained fingers holding a quill, unsentimental calculating expression.",
   "tolf": "A 26-year-old adult cat-folk huntress, human face, grey-brown striped cat ears on her head and a striped tail visible behind her, short grey-brown hair, amber eyes, light leather armor over a long-sleeved green tunic, a bow on her back, guarded quiet expression.",
@@ -277,6 +283,12 @@
   "wolfpelt": 20261227,
   "hoe": 20261227,
   "cloth": 20261227,
-  "scale": 20261227
+  "scale": 20261227,
+  "player_g": 20261230,
+  "player_h": 20261230,
+  "player_i": 20261230,
+  "player_j": 20261230,
+  "player_k": 20261230,
+  "player_l": 20261230
  }
 }
